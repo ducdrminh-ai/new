@@ -73,6 +73,7 @@ pub fn run() {
             commands::collections::update_collection,
             commands::collections::delete_collection,
             commands::collections::add_files_to_collection,
+            commands::collections::add_external_files_to_collection,
             commands::collections::remove_file_from_collection,
             commands::collections::reorder_collection_files,
             commands::workspaces::list_workspaces,

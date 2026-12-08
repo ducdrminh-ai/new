@@ -1,8 +1,13 @@
 import { createContext, useContext } from 'react';
+import type { ToastItem } from '@/components/ui/Toast';
 import type { FileDetail, FileRecord, HomeDashboard } from '@/types/file';
 import type { IndexingOverview, IndexingProgressEvent } from '@/types/indexing';
 import type { NavSectionId } from '@/types/navigation';
-import type { CollectionSummary, WorkspaceSummary } from '@/types/organization';
+import type {
+  AddExternalFilesResult,
+  CollectionSummary,
+  WorkspaceSummary,
+} from '@/types/organization';
 import type { AppInfo, ThemeMode, UiPreferences, ViewMode } from '@/types/system';
 import type { ViewerTab } from '@/types/viewer';
 
@@ -13,6 +18,13 @@ export type FileActionModalKind = 'rename' | 'move' | 'copy' | 'delete';
 export interface FileActionModalState {
   kind: FileActionModalKind;
   file: FileRecord;
+}
+
+export interface OsDragState {
+  active: boolean;
+  pathsCount: number;
+  targetCollectionId: string | null;
+  targetZone: 'sidebar' | 'view' | null;
 }
 
 export interface AppContextValue {
@@ -70,9 +82,17 @@ export interface AppContextValue {
   selectWorkspace: (id: string | null) => void;
   refreshOrganization: () => Promise<void>;
   attachFilesToCollection: (collectionId: string, fileIds: string[]) => Promise<void>;
+  attachExternalFilesToCollection: (
+    collectionId: string,
+    paths: string[],
+  ) => Promise<AddExternalFilesResult | null>;
   attachFilesToWorkspace: (workspaceId: string, fileIds: string[]) => Promise<void>;
   removeCollectionMembership: (collectionId: string, fileId: string) => Promise<void>;
   removeWorkspaceMembership: (workspaceId: string, fileId: string) => Promise<void>;
+  osDragState: OsDragState;
+  toasts: ToastItem[];
+  pushToast: (message: string, tone?: ToastItem['tone']) => void;
+  dismissToast: (id: string) => void;
   openTabs: ViewerTab[];
   activeTabId: string | null;
   secondaryTabId: string | null;

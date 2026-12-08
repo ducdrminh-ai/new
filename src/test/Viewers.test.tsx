@@ -367,6 +367,124 @@ describe('Phase 5 Integrated Multi-Tab Viewers', () => {
     expect(await screen.findByText('Bookmark on page 2')).toBeInTheDocument();
   }, 15000);
 
+  it('supports continuous multi-page vertical/horizontal scrolling, scroll-to-page sync, and smooth thumbnail navigation', async () => {
+    const makeFivePageDoc = (pageNum: number) => ({
+      getViewport: ({ scale }: { scale: number }) => ({
+        width: 600 * scale,
+        height: 800 * scale,
+        scale,
+        transform: [scale, 0, 0, -scale, 0, 800 * scale],
+      }),
+      render: () => ({
+        promise: Promise.resolve(),
+        cancel: () => {},
+      }),
+      getTextContent: async () => ({
+        items: [
+          {
+            str: `Page ${pageNum} body`,
+            transform: [1, 0, 0, 1, 20, 700],
+            width: 100,
+          },
+        ],
+      }),
+    });
+
+    vi.mocked(pdfjs.getDocument).mockReturnValue({
+      destroy: async () => {},
+      promise: Promise.resolve({
+        numPages: 5,
+        getPage: async (n: number) => makeFivePageDoc(n),
+        cleanup: async () => {},
+      }),
+    } as unknown as ReturnType<typeof pdfjs.getDocument>);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('loading-skeleton')).not.toBeInTheDocument();
+    });
+
+    await openLibraryFile(user, 'paper.pdf');
+    expect(await screen.findByText('/ 5')).toBeInTheDocument();
+
+    // Verify bounded flex/scroll hierarchy and non-clipping continuous viewport classes
+    const mainEl = screen.getByRole('main');
+    expect(mainEl).toHaveClass('min-h-0', 'min-w-0', 'flex-1', 'overflow-hidden');
+
+    const viewport = screen.getByTestId('pdf-scroll-viewport');
+    expect(viewport).toHaveClass(
+      'flex-1',
+      'min-h-0',
+      'min-w-0',
+      'overflow-y-auto',
+      'overflow-x-auto',
+      'overscroll-contain',
+    );
+    expect(viewport).not.toHaveClass('justify-center');
+
+    // All 5 pages exist in a continuous vertical stack inside a w-fit min-w-full wrapper
+    const pageEls = [1, 2, 3, 4, 5].map(
+      (n) => viewport.querySelector(`[data-pdf-page="${n}"]`) as HTMLElement,
+    );
+    expect(pageEls.every(Boolean)).toBe(true);
+    expect(pageEls[0].parentElement).toHaveClass('w-fit', 'min-w-full', 'flex-col', 'items-center');
+
+    // Zoom in twice (115% -> 130% -> 145%) scales inline page width/height for horizontal scrolling
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(screen.getByText('145%')).toBeInTheDocument();
+    expect(pageEls[0].style.width).toBe(`${Math.floor(600 * 1.45)}px`);
+    expect(pageEls[0].style.height).toBe(`${Math.floor(800 * 1.45)}px`);
+
+    // Simulate vertical scrolling to page 3 -> page input and left thumbnail highlight update
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
+      top: 100,
+      bottom: 700,
+      left: 200,
+      right: 1000,
+      width: 800,
+      height: 600,
+      x: 200,
+      y: 100,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    pageEls.forEach((el, idx) => {
+      const top = idx === 2 ? 120 : idx < 2 ? -1200 : 1200;
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        top,
+        bottom: top + 800,
+        left: 224,
+        right: 1094,
+        width: 870,
+        height: 800,
+        x: 224,
+        y: top,
+        toJSON: () => ({}),
+      } as DOMRect);
+    });
+
+    fireEvent.scroll(viewport);
+    expect(screen.getByLabelText('PDF page number')).toHaveValue('3');
+
+    const pdfSidebar = screen.getByRole('complementary', { name: 'PDF pages and annotations' });
+    const thumbPage3 = within(pdfSidebar).getByRole('button', { name: /Page 3/i });
+    expect(thumbPage3).toHaveClass('border-[var(--accent)]');
+
+    // Clicking Page 4 in sidebar smoothly scrolls viewport to page 4
+    const scrollIntoViewMock = vi.fn();
+    pageEls[3].scrollIntoView = scrollIntoViewMock;
+    await user.click(within(pdfSidebar).getByRole('button', { name: /Page 4/i }));
+    expect(screen.getByLabelText('PDF page number')).toHaveValue('4');
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({
+      behavior: 'smooth',
+      block: 'start',
+      inline: 'nearest',
+    });
+  }, 15000);
+
   it('opens Code viewer read-only by default, toggles Edit mode, and opens Image viewer with ObjectURL cleanup', async () => {
     const revokeSpy = vi.spyOn(URL, 'revokeObjectURL');
     const user = userEvent.setup();

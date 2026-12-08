@@ -17,6 +17,13 @@ export interface CollectionDetail {
   files: FileRecord[];
 }
 
+export interface AddExternalFilesResult {
+  addedCount: number;
+  duplicateCount: number;
+  skippedCount: number;
+  addedFiles: FileRecord[];
+}
+
 export interface WorkspaceSummary {
   id: string;
   name: string;

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   EMPTY_HOME_DASHBOARD,
@@ -19,6 +20,7 @@ import {
   type IndexJobHandle,
 } from '@/types/indexing';
 import type {
+  AddExternalFilesResult,
   CollectionDetail,
   CollectionSummary,
   WorkspaceDetail,
@@ -139,6 +141,19 @@ export async function pickDirectoryDialog(): Promise<string | null> {
     title: 'Select folder to index',
   });
   return typeof selected === 'string' ? selected : null;
+}
+
+export async function pickFilesDialog(): Promise<string[]> {
+  if (!isTauriRuntime()) {
+    throw new Error('Native file picker is available in the FilePilot desktop app.');
+  }
+  const selected = await open({
+    directory: false,
+    multiple: true,
+    title: 'Add files to collection',
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
 }
 
 export async function listIndexedDirectories(): Promise<IndexedDirectory[]> {
@@ -372,6 +387,19 @@ export async function addFilesToCollection(
   return invoke<number>('add_files_to_collection', { collectionId, fileIds });
 }
 
+export async function addExternalFilesToCollection(
+  collectionId: string,
+  paths: string[],
+): Promise<AddExternalFilesResult> {
+  if (!isTauriRuntime()) {
+    throw new Error('Collections require the FilePilot desktop app.');
+  }
+  return invoke<AddExternalFilesResult>('add_external_files_to_collection', {
+    collectionId,
+    paths,
+  });
+}
+
 export async function removeFileFromCollection(
   collectionId: string,
   fileId: string,
@@ -523,6 +551,42 @@ export async function subscribeToIndexingEvents(handlers: {
       unlisten();
     }
   };
+}
+
+export type OsDragDropPayload =
+  | {
+      type: 'enter';
+      paths: string[];
+      position: { x: number; y: number };
+    }
+  | {
+      type: 'over';
+      position: { x: number; y: number };
+    }
+  | {
+      type: 'drop';
+      paths: string[];
+      position: { x: number; y: number };
+    }
+  | {
+      type: 'leave';
+    };
+
+export async function subscribeToOsFileDrop(
+  handler: (event: OsDragDropPayload) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+
+  try {
+    const unlisten = await getCurrentWebview().onDragDropEvent((evt) => {
+      handler(evt.payload as OsDragDropPayload);
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
 }
 
 export async function readTextFile(fileId: string): Promise<TextFilePayload> {

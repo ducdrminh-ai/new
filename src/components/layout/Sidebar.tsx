@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   Archive,
   Clock,
@@ -7,6 +7,8 @@ import {
   FileText,
   Folder,
   FolderKanban,
+  FolderPlus,
+  HardDrive,
   Home,
   Image,
   Layers,
@@ -15,14 +17,19 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  RefreshCw,
   Settings,
   Star,
   Sun,
+  X,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { useApp } from '@/context/appContextStore';
 import { cn } from '@/lib/cn';
+import { formatBytes } from '@/lib/format';
 import type { NavSectionId } from '@/types/navigation';
 
 interface NavItemConfig {
@@ -56,7 +63,7 @@ function BrandMark() {
         height="20"
         rx="5"
         fill="var(--bg-elevated)"
-        stroke="var(--border-strong)"
+        stroke="var(--border-default)"
         strokeWidth="1.25"
       />
       <path d="M8.5 11.5L15.5 8.5L12.5 15.5L11 12.8L8.5 11.5Z" fill="var(--accent)" />
@@ -83,8 +90,11 @@ export function Sidebar() {
     toggleSidebar,
     theme,
     toggleTheme,
+    appInfo,
     indexingOverview,
     activeProgress,
+    pickAndAddDirectory,
+    triggerReindex,
     collections,
     workspaces,
     activeCollectionId,
@@ -93,20 +103,50 @@ export function Sidebar() {
     selectWorkspace,
     attachFilesToCollection,
     attachFilesToWorkspace,
+    osDragState,
   } = useApp();
 
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+  const [statusPopoverOpen, setStatusPopoverOpen] = useState<boolean>(false);
+  const statusContainerRef = useRef<HTMLDivElement>(null);
 
-  const indexedDirs = indexingOverview.stats.directoriesCount;
-  const indexedFiles = indexingOverview.stats.activeFilesCount;
-  const isScanning =
-    indexingOverview.activeJobIds.length > 0 || Object.keys(activeProgress).length > 0;
+  useEffect(() => {
+    if (!statusPopoverOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        statusContainerRef.current &&
+        event.target instanceof Node &&
+        !statusContainerRef.current.contains(event.target)
+      ) {
+        setStatusPopoverOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setStatusPopoverOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [statusPopoverOpen]);
+
+  const { stats } = indexingOverview;
+  const indexedDirs = stats.directoriesCount;
+  const indexedFiles = stats.activeFilesCount;
+  const progressList = Object.values(activeProgress);
+  const isScanning = indexingOverview.activeJobIds.length > 0 || progressList.length > 0;
+  const isTauri = appInfo?.runtime === 'tauri';
   const statusDotState = isScanning ? 'indexing' : indexedDirs > 0 ? 'ok' : 'idle';
   const statusText = isScanning
     ? 'Indexing files…'
-    : indexedDirs === 0
-      ? '0 directories indexed'
-      : `${indexedDirs} ${indexedDirs === 1 ? 'dir' : 'dirs'} · ${indexedFiles} files`;
+    : `${indexedDirs} ${indexedDirs === 1 ? 'dir' : 'dirs'} · ${indexedFiles.toLocaleString()} files`;
 
   const renderNavItem = (item: NavItemConfig, onCustomClick?: () => void, customActive?: boolean) => {
     const Icon = item.icon;
@@ -239,42 +279,56 @@ export function Sidebar() {
                   const isActive =
                     activeSection === 'collections' && activeCollectionId === col.id;
                   const dropKey = `col:${col.id}`;
+                  const isOsHover =
+                    osDragState.active &&
+                    osDragState.targetCollectionId === col.id &&
+                    osDragState.targetZone === 'sidebar';
+                  const isDropHighlighted = dragOverTarget === dropKey || isOsHover;
+
                   return (
-                    <button
-                      key={col.id}
-                      type="button"
-                      onClick={() => selectCollection(col.id)}
-                      onDragOver={(e) => {
-                        if (e.dataTransfer.types.includes('application/x-filepilot-file-ids')) {
+                    <div key={col.id} className="relative">
+                      <button
+                        type="button"
+                        data-collection-drop-id={col.id}
+                        onClick={() => selectCollection(col.id)}
+                        onDragOver={(e) => {
+                          if (e.dataTransfer.types.includes('application/x-filepilot-file-ids')) {
+                            e.preventDefault();
+                            setDragOverTarget(dropKey);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverTarget === dropKey) setDragOverTarget(null);
+                        }}
+                        onDrop={(e) => {
                           e.preventDefault();
-                          setDragOverTarget(dropKey);
-                        }
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverTarget === dropKey) setDragOverTarget(null);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setDragOverTarget(null);
-                        const ids = parseDraggedFileIds(e);
-                        if (ids.length > 0) {
-                          void attachFilesToCollection(col.id, ids);
-                        }
-                      }}
-                      className={cn(
-                        'flex h-[28px] w-full items-center justify-between gap-2 rounded-[5px] pl-5 pr-2.5 text-[12px] transition-colors',
-                        dragOverTarget === dropKey
-                          ? 'ring-1 ring-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
-                          : isActive
-                            ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
-                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-                      )}
-                    >
-                      <span className="truncate">{col.name}</span>
-                      <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
-                        {col.fileCount}
-                      </span>
-                    </button>
+                          setDragOverTarget(null);
+                          const ids = parseDraggedFileIds(e);
+                          if (ids.length > 0) {
+                            void attachFilesToCollection(col.id, ids);
+                          }
+                        }}
+                        className={cn(
+                          'flex h-[28px] w-full items-center justify-between gap-2 rounded-[5px] border pl-5 pr-2.5 text-[12px] transition-colors',
+                          isDropHighlighted
+                            ? 'border-dashed border-blue-500/50 bg-blue-500/5 text-[var(--text-primary)] font-medium'
+                            : isActive
+                              ? 'border-transparent bg-[var(--bg-active)] text-[var(--text-primary)] font-medium'
+                              : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+                        )}
+                      >
+                        <span className="truncate">{col.name}</span>
+                        <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+                          {col.fileCount}
+                        </span>
+                      </button>
+
+                      {isDropHighlighted ? (
+                        <div className="pointer-events-none mt-1 ml-3 inline-flex items-center rounded-[5px] border border-blue-500/40 bg-[var(--bg-elevated)] px-2 py-0.5 text-[10px] font-medium text-[var(--btn-primary-text)] shadow-[var(--shadow-overlay)]">
+                          Drop files to link to {col.name}
+                        </div>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>
@@ -347,7 +401,7 @@ export function Sidebar() {
                       )}
                     >
                       <span className="truncate">{ws.name}</span>
-                      <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                      <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                         {ws.fileCount}
                       </span>
                     </button>
@@ -369,19 +423,132 @@ export function Sidebar() {
         </div>
       </nav>
 
-      {/* Bottom sticky footer */}
-      <div className="shrink-0 border-t border-[var(--border-subtle)] px-2 py-2 space-y-1">
+      {/* Bottom sticky footer with compact Indexing Status popover */}
+      <div
+        ref={statusContainerRef}
+        className="relative shrink-0 border-t border-[var(--border-subtle)] px-2 py-2 space-y-1"
+      >
+        {statusPopoverOpen ? (
+          <div
+            role="dialog"
+            aria-label="Indexing Status"
+            className="absolute bottom-full left-2 z-40 mb-2 w-[272px] rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-3.5 shadow-[var(--shadow-overlay)]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <HardDrive className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                  Indexing Status
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Badge tone="neutral">{isTauri ? 'Desktop' : 'Preview'}</Badge>
+                <button
+                  type="button"
+                  aria-label="Close indexing status popover"
+                  onClick={() => setStatusPopoverOpen(false)}
+                  className="rounded-[4px] p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-2.5 space-y-1.5 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-2 text-[11px]">
+              <div className="flex items-center justify-between text-[var(--text-secondary)]">
+                <span>Indexed folders</span>
+                <span className="font-mono-code font-medium text-[var(--text-primary)] tabular-nums">
+                  {stats.directoriesCount}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[var(--text-secondary)]">
+                <span>Tracked files</span>
+                <span className="font-mono-code font-medium text-[var(--text-primary)] tabular-nums">
+                  {stats.activeFilesCount.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[var(--text-secondary)]">
+                <span>Indexed footprint</span>
+                <span className="font-mono-code font-medium text-[var(--text-primary)] tabular-nums">
+                  {formatBytes(stats.totalSizeBytes)}
+                </span>
+              </div>
+              {stats.missingFilesCount > 0 ? (
+                <div className="flex items-center justify-between text-[var(--status-warn)]">
+                  <span>Missing on disk</span>
+                  <span className="font-mono-code font-medium tabular-nums">
+                    {stats.missingFilesCount}
+                  </span>
+                </div>
+              ) : null}
+              {isScanning && progressList[0] ? (
+                <div className="pt-1 text-[10px] font-mono-code text-[var(--btn-primary-text)] tabular-nums truncate">
+                  Scanning: {progressList[0].scannedFiles} files…
+                </div>
+              ) : null}
+            </div>
+
+            <p className="mt-2 text-[11px] text-[var(--text-muted)] leading-snug">
+              Files remain in their original disk locations; only metadata is indexed locally.
+            </p>
+
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              {isTauri ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setStatusPopoverOpen(false);
+                    void pickAndAddDirectory();
+                  }}
+                >
+                  <FolderPlus className="h-3 w-3" />
+                  <span>Add Folder</span>
+                </Button>
+              ) : null}
+              {indexedDirs > 0 && !isScanning ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    void triggerReindex();
+                  }}
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Reindex</span>
+                </Button>
+              ) : null}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStatusPopoverOpen(false);
+                  setActiveSection('settings');
+                }}
+              >
+                <span>Settings</span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
         <button
           type="button"
-          onClick={() => setActiveSection('settings')}
-          title={sidebarCollapsed ? statusText : 'View indexing status in Settings'}
+          onClick={() => setStatusPopoverOpen((open) => !open)}
+          aria-label="Indexing status summary"
+          aria-haspopup="dialog"
+          aria-expanded={statusPopoverOpen}
+          title={sidebarCollapsed ? statusText : 'Inspect indexing status'}
           className={cn(
             'flex w-full items-center rounded-[5px] text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors',
+            statusPopoverOpen ? 'bg-[var(--bg-active)] text-[var(--text-primary)]' : '',
             sidebarCollapsed ? 'h-8 justify-center px-0' : 'h-[28px] gap-2 px-2.5',
           )}
         >
           <StatusDot state={statusDotState} />
-          {!sidebarCollapsed ? <span className="truncate tabular-nums">{statusText}</span> : null}
+          {!sidebarCollapsed ? (
+            <span className="truncate font-mono-code text-[11px] tabular-nums">{statusText}</span>
+          ) : null}
         </button>
 
         {renderNavItem({ id: 'settings', label: 'Settings', icon: Settings })}

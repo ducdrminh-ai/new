@@ -29,24 +29,24 @@ export function TabBar() {
   return (
     <div
       aria-label="Open document tabs"
-      className="flex h-[36px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2 select-none"
+      className="flex h-[36px] shrink-0 items-end justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 select-none"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <div className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto">
         <button
           type="button"
           onClick={showBrowserView}
           className={cn(
-            'inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-[5px] px-2.5 text-[11px] font-medium transition-colors',
+            'relative inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-t-[6px] px-2.5 text-[11px] font-medium transition-colors',
             !viewerVisible
-              ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+              ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] border-x border-t border-[var(--border-subtle)] after:absolute after:inset-x-2 after:bottom-0 after:h-[1.5px] after:rounded-full after:bg-[var(--accent)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
           )}
         >
-          <LayoutGrid className="h-3.5 w-3.5" />
+          <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.75} />
           <span>Browse</span>
         </button>
 
-        <div className="mx-1 h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
+        <div className="mx-1.5 mb-1.5 h-3.5 w-px shrink-0 bg-[var(--border-subtle)]" />
 
         <div
           role="tablist"
@@ -65,7 +65,7 @@ export function TabBar() {
             const nextTab = openTabs[nextIdx];
             if (nextTab) activateTab(nextTab.id);
           }}
-          className="flex items-center gap-1"
+          className="flex items-end gap-0.5"
         >
           {openTabs.map((tab) => {
             const isPrimaryActive = viewerVisible && tab.id === activeTabId;
@@ -86,11 +86,11 @@ export function TabBar() {
                   }
                 }}
                 className={cn(
-                  'group flex h-[26px] max-w-[200px] items-center gap-1.5 rounded-[5px] border px-2 text-[12px] transition-colors',
+                  'group relative flex h-[30px] max-w-[210px] items-center gap-1.5 rounded-t-[6px] border-x border-t px-2.5 text-[12px] transition-colors',
                   isFocusedPane
-                    ? 'border-[var(--accent)]/50 bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium'
+                    ? 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium after:absolute after:inset-x-2 after:bottom-0 after:h-[1.5px] after:rounded-full after:bg-[var(--accent)]'
                     : isActive
-                      ? 'border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                      ? 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
                       : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
                 )}
               >
@@ -103,7 +103,7 @@ export function TabBar() {
                   <FileTypeIcon
                     category={tab.file.category}
                     extension={tab.file.extension}
-                    className="h-3.5 w-3.5 shrink-0"
+                    size="sm"
                   />
                   <span className="truncate">{tab.file.name}</span>
                   {tab.dirty ? (
@@ -120,7 +120,10 @@ export function TabBar() {
                     e.stopPropagation();
                     closeTab(tab.id);
                   }}
-                  className="rounded p-0.5 text-[var(--text-muted)] opacity-70 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:opacity-100"
+                  className={cn(
+                    'rounded-[4px] p-0.5 text-[var(--text-muted)] transition-opacity hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] focus-visible:opacity-100',
+                    isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-100',
+                  )}
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -130,7 +133,7 @@ export function TabBar() {
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="mb-1 flex shrink-0 items-center gap-1">
         {recentClosedTabs.length > 0 ? (
           <IconButton
             label="Reopen closed tab"

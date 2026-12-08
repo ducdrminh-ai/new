@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
@@ -6,6 +6,7 @@ import * as tauriApi from '@/lib/tauri';
 import type { FileDetail, FileRecord } from '@/types/file';
 import { EMPTY_INDEXING_OVERVIEW } from '@/types/indexing';
 import type {
+  AddExternalFilesResult,
   CollectionDetail,
   CollectionSummary,
   WorkspaceDetail,
@@ -17,6 +18,7 @@ vi.mock('@/lib/tauri', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/tauri')>();
   return {
     ...actual,
+    isTauriRuntime: vi.fn(() => true),
     getAppInfo: vi.fn(),
     getUiPreferences: vi.fn(),
     saveUiPreferences: vi.fn(actual.saveUiPreferences),
@@ -30,6 +32,8 @@ vi.mock('@/lib/tauri', async (importOriginal) => {
     updateCollection: vi.fn(),
     deleteCollection: vi.fn(),
     addFilesToCollection: vi.fn(),
+    addExternalFilesToCollection: vi.fn(),
+    pickFilesDialog: vi.fn(),
     removeFileFromCollection: vi.fn(),
     reorderCollectionFiles: vi.fn(),
     listWorkspaces: vi.fn(),
@@ -44,6 +48,7 @@ vi.mock('@/lib/tauri', async (importOriginal) => {
     linkCollectionToWorkspace: vi.fn(),
     unlinkCollectionFromWorkspace: vi.fn(),
     subscribeToIndexingEvents: vi.fn(async () => () => {}),
+    subscribeToOsFileDrop: vi.fn(async () => () => {}),
   };
 });
 
@@ -67,9 +72,37 @@ const SAMPLE_FILE: FileRecord = {
   lastOpenedAt: null,
 };
 
+function makeExternalFileRecord(path: string, idx: number): FileRecord {
+  const parts = path.split('/');
+  const name = parts[parts.length - 1] || `file_${idx}`;
+  const parentDir = parts.slice(0, -1).join('/') || '/';
+  const dotIdx = name.lastIndexOf('.');
+  const extension = dotIdx > 0 ? name.slice(dotIdx + 1).toLowerCase() : '';
+  const stem = dotIdx > 0 ? name.slice(0, dotIdx) : name;
+  return {
+    id: `ext-${idx}-${name}`,
+    directoryId: null,
+    path,
+    parentDir,
+    name,
+    stem,
+    extension,
+    category: extension === 'xlsx' || extension === 'pdf' ? 'document' : 'other',
+    mimeType: null,
+    sizeBytes: 4096,
+    createdAt: '2026-12-06T00:00:00Z',
+    modifiedAt: '2026-12-06T00:00:00Z',
+    lastIndexedAt: '2026-12-06T00:00:00Z',
+    contentHash: null,
+    status: 'active',
+    isFavorite: false,
+    lastOpenedAt: null,
+  };
+}
+
 const DESKTOP_INFO: AppInfo = {
   name: 'FilePilot',
-  version: '0.1.0',
+  version: '1.0.0',
   os: 'linux',
   arch: 'x86_64',
   dataDir: '/tmp/fp-test',
@@ -85,11 +118,25 @@ describe('Phase 4 Virtual Collections, Project Workspaces & Drag-and-Drop', () =
   let collectionsStore: CollectionSummary[];
   let collectionFilesStore: Record<string, FileRecord[]>;
   let workspacesStore: WorkspaceSummary[];
-  let workspaceFilesStore: Record<string, { file: FileRecord; isPinned: boolean; sortOrder: number; addedAt: string }[]>;
+  let workspaceFilesStore: Record<
+    string,
+    { file: FileRecord; isPinned: boolean; sortOrder: number; addedAt: string }[]
+  >;
   let workspaceCollectionsStore: Record<string, string[]>;
+  let osDropHandler: ((payload: tauriApi.OsDragDropPayload) => void) | null;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    osDropHandler = null;
+
+    vi.mocked(tauriApi.subscribeToOsFileDrop).mockImplementation(async (handler) => {
+      osDropHandler = handler;
+      return () => {
+        if (osDropHandler === handler) {
+          osDropHandler = null;
+        }
+      };
+    });
 
     collectionsStore = [
       {
@@ -215,6 +262,37 @@ describe('Phase 4 Virtual Collections, Project Workspaces & Drag-and-Drop', () =
       collectionFilesStore[collectionId] = existing;
       return added;
     });
+    vi.mocked(tauriApi.addExternalFilesToCollection).mockImplementation(
+      async (collectionId, paths): Promise<AddExternalFilesResult> => {
+        const existing = collectionFilesStore[collectionId] ?? [];
+        const addedFiles: FileRecord[] = [];
+        let duplicateCount = 0;
+        let skippedCount = 0;
+
+        paths.forEach((rawPath, idx) => {
+          if (rawPath.endsWith('/folder')) {
+            skippedCount += 1;
+            return;
+          }
+          if (existing.some((f) => f.path === rawPath)) {
+            duplicateCount += 1;
+            return;
+          }
+          const rec = makeExternalFileRecord(rawPath, idx + 1);
+          existing.push(rec);
+          addedFiles.push(rec);
+        });
+
+        collectionFilesStore[collectionId] = existing;
+        return {
+          addedCount: addedFiles.length,
+          duplicateCount,
+          skippedCount,
+          addedFiles,
+        };
+      },
+    );
+    vi.mocked(tauriApi.pickFilesDialog).mockResolvedValue([]);
     vi.mocked(tauriApi.removeFileFromCollection).mockImplementation(async (collectionId, fileId) => {
       collectionFilesStore[collectionId] = (collectionFilesStore[collectionId] ?? []).filter(
         (f) => f.id !== fileId,
@@ -312,7 +390,7 @@ describe('Phase 4 Virtual Collections, Project Workspaces & Drag-and-Drop', () =
     vi.mocked(tauriApi.recordWorkspaceOpened).mockResolvedValue(undefined);
   });
 
-  it('creates a collection with tags, attaches files, and removes membership', async () => {
+  it('creates a collection with tags, links indexed files via dropdown, and removes membership', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -338,11 +416,13 @@ describe('Phase 4 Virtual Collections, Project Workspaces & Drag-and-Drop', () =
     expect(await screen.findByRole('heading', { level: 2, name: 'Robotics' })).toBeInTheDocument();
     expect(screen.getByText('#ros2')).toBeInTheDocument();
 
-    // Attach file via Add Files picker
-    await user.click(screen.getByRole('button', { name: 'Add Files' }));
+    // Attach file via Add Files dropdown -> Link Indexed Files…
+    await user.click(screen.getByRole('button', { name: /Add Files/i }));
+    await user.click(screen.getByRole('menuitem', { name: /Link Indexed Files/i }));
     const addBtn = await screen.findByRole('button', { name: /^Add$/ });
     await user.click(addBtn);
     expect(tauriApi.addFilesToCollection).toHaveBeenCalledWith('col-2', ['file-1']);
+    expect(await screen.findByText('Added 1 file to Robotics')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(await screen.findByText('train.py')).toBeInTheDocument();
@@ -350,6 +430,154 @@ describe('Phase 4 Virtual Collections, Project Workspaces & Drag-and-Drop', () =
     // Remove membership without deleting from filesystem
     await user.click(screen.getByRole('button', { name: 'Remove train.py from collection' }));
     expect(tauriApi.removeFileFromCollection).toHaveBeenCalledWith('col-2', 'file-1');
+  }, 15000);
+
+  it('adds external computer files via native file picker dropdown and empty-state dropzone with deduplication toasts', async () => {
+    vi.mocked(tauriApi.pickFilesDialog)
+      .mockResolvedValueOnce(['/home/user/physics/chapter4.pdf', '/home/user/physics/lab.xlsx'])
+      .mockResolvedValueOnce(['/home/user/physics/chapter4.pdf']);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('loading-skeleton')).not.toBeInTheDocument();
+    });
+
+    const sidebar = screen.getByRole('complementary', { name: /primary navigation/i });
+    await user.click(within(sidebar).getByRole('button', { name: /AI Research/i }));
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'AI Research' })).toBeInTheDocument();
+
+    // Empty state interactive dropzone triggers native file picker on click
+    const emptyDropzone = screen.getByRole('button', {
+      name: /Drag & drop files from your computer here, or click to browse/i,
+    });
+    await user.click(emptyDropzone);
+
+    await waitFor(() => {
+      expect(tauriApi.pickFilesDialog).toHaveBeenCalledTimes(1);
+      expect(tauriApi.addExternalFilesToCollection).toHaveBeenCalledWith('col-1', [
+        '/home/user/physics/chapter4.pdf',
+        '/home/user/physics/lab.xlsx',
+      ]);
+    });
+
+    expect(await screen.findByText('chapter4.pdf')).toBeInTheDocument();
+    expect(screen.getByText('lab.xlsx')).toBeInTheDocument();
+    expect(await screen.findByText('Added 2 files to AI Research')).toBeInTheDocument();
+
+    // Add Files -> Add from Computer… with already-linked file shows deduplication toast
+    await user.click(screen.getByRole('button', { name: /Add Files/i }));
+    await user.click(screen.getByRole('menuitem', { name: /Add from Computer/i }));
+
+    await waitFor(() => {
+      expect(tauriApi.pickFilesDialog).toHaveBeenCalledTimes(2);
+      expect(tauriApi.addExternalFilesToCollection).toHaveBeenLastCalledWith('col-1', [
+        '/home/user/physics/chapter4.pdf',
+      ]);
+    });
+    expect(await screen.findByText('Already linked in AI Research')).toBeInTheDocument();
+  }, 15000);
+
+  it('supports Tauri v2 OS drag-and-drop and visual overlay on collection view and sidebar collections', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('loading-skeleton')).not.toBeInTheDocument();
+    });
+
+    const sidebar = screen.getByRole('complementary', { name: /primary navigation/i });
+    const sidebarColBtn = within(sidebar).getByRole('button', { name: /AI Research/i });
+    await user.click(sidebarColBtn);
+    expect(await screen.findByRole('heading', { level: 2, name: 'AI Research' })).toBeInTheDocument();
+
+    expect(osDropHandler).not.toBeNull();
+
+    // 1. OS hover/drop over active collection dropzone
+    const viewDropzone = document.querySelector('[data-collection-dropzone="col-1"]') as HTMLElement;
+    expect(viewDropzone).not.toBeNull();
+    vi.spyOn(viewDropzone, 'getBoundingClientRect').mockReturnValue({
+      left: 300,
+      top: 100,
+      right: 1000,
+      bottom: 600,
+      width: 700,
+      height: 500,
+      x: 300,
+      y: 100,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    act(() => {
+      osDropHandler?.({
+        type: 'enter',
+        paths: ['/desktop/notes.md'],
+        position: { x: 450, y: 250 },
+      });
+    });
+
+    expect(await screen.findByText('Drop files to link to AI Research')).toBeInTheDocument();
+
+    await act(async () => {
+      osDropHandler?.({
+        type: 'drop',
+        paths: ['/desktop/notes.md'],
+        position: { x: 450, y: 250 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(tauriApi.addExternalFilesToCollection).toHaveBeenCalledWith('col-1', [
+        '/desktop/notes.md',
+      ]);
+    });
+    expect(await screen.findByText('notes.md')).toBeInTheDocument();
+    expect(await screen.findByText('Added 1 file to AI Research')).toBeInTheDocument();
+
+    // 2. OS hover/drop over sidebar collection button while browsing Overview
+    await user.click(within(sidebar).getByRole('button', { name: 'Overview' }));
+
+    const dropColBtn = sidebar.querySelector('[data-collection-drop-id="col-1"]') as HTMLElement;
+    expect(dropColBtn).not.toBeNull();
+    vi.spyOn(dropColBtn, 'getBoundingClientRect').mockReturnValue({
+      left: 10,
+      top: 320,
+      right: 210,
+      bottom: 348,
+      width: 200,
+      height: 28,
+      x: 10,
+      y: 320,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    act(() => {
+      osDropHandler?.({
+        type: 'enter',
+        paths: ['/desktop/syllabus.pdf', '/desktop/formulas.docx'],
+        position: { x: 80, y: 332 },
+      });
+    });
+
+    expect(await screen.findByText('Drop files to link to AI Research')).toBeInTheDocument();
+
+    await act(async () => {
+      osDropHandler?.({
+        type: 'drop',
+        paths: ['/desktop/syllabus.pdf', '/desktop/formulas.docx'],
+        position: { x: 80, y: 332 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(tauriApi.addExternalFilesToCollection).toHaveBeenLastCalledWith('col-1', [
+        '/desktop/syllabus.pdf',
+        '/desktop/formulas.docx',
+      ]);
+    });
+    expect(await screen.findByText('Added 2 files to AI Research')).toBeInTheDocument();
   }, 15000);
 
   it('creates a workspace, pins a file, and links a collection', async () => {
@@ -387,7 +615,7 @@ describe('Phase 4 Virtual Collections, Project Workspaces & Drag-and-Drop', () =
     });
   }, 15000);
 
-  it('supports drag-and-drop onto sidebar collections/workspaces and inspector/context association controls', async () => {
+  it('supports drag-and-drop onto sidebar collections/workspaces, collection view dropzone, and inspector controls', async () => {
     const user = userEvent.setup();
     render(<App />);
 

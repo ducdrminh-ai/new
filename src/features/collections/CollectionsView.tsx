@@ -1,11 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ChevronDown,
+  FilePlus2,
   Folder,
   FolderPlus,
+  HardDriveUpload,
   Pencil,
   Plus,
   Trash2,
@@ -16,15 +19,18 @@ import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ListSkeleton } from '@/components/ui/Skeleton';
 import { useApp } from '@/context/appContextStore';
+import { FileRowQuickActions } from '@/features/library/FileRowQuickActions';
 import { FileTypeIcon } from '@/features/library/FileTypeIcon';
+import { cn } from '@/lib/cn';
 import { formatBytes } from '@/lib/format';
 import {
-  addFilesToCollection,
   createCollection,
   deleteCollection,
   extractErrorMessage,
   getCollectionDetail,
+  isTauriRuntime,
   listFiles,
+  pickFilesDialog,
   removeFileFromCollection,
   reorderCollectionFiles,
   updateCollection,
@@ -39,10 +45,14 @@ export function CollectionsView() {
     activeCollectionId,
     selectCollection,
     refreshOrganization,
+    attachFilesToCollection,
+    attachExternalFilesToCollection,
     selectFile,
     openFileTab,
     setActiveSection,
     libraryRefreshTick,
+    osDragState,
+    pushToast,
   } = useApp();
 
   const [detail, setDetail] = useState<CollectionDetail | null>(null);
@@ -56,6 +66,11 @@ export function CollectionsView() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [availableFiles, setAvailableFiles] = useState<FileRecord[]>([]);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [internalDragOver, setInternalDragOver] = useState(false);
+
+  const addMenuRef = useRef<HTMLDivElement>(null);
+  const dragDepthRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -72,6 +87,7 @@ export function CollectionsView() {
         if (active) {
           setDetail(res);
           setConfirmDelete(false);
+          setAddMenuOpen(false);
         }
       } catch (err) {
         if (active) setErrorMsg(extractErrorMessage(err));
@@ -85,6 +101,33 @@ export function CollectionsView() {
       active = false;
     };
   }, [activeCollectionId, libraryRefreshTick]);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        addMenuRef.current &&
+        event.target instanceof Node &&
+        !addMenuRef.current.contains(event.target)
+      ) {
+        setAddMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAddMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [addMenuOpen]);
 
   const openCreateForm = () => {
     setEditingId(null);
@@ -153,6 +196,7 @@ export function CollectionsView() {
   };
 
   const handleOpenPicker = async () => {
+    setAddMenuOpen(false);
     setPickerOpen(true);
     try {
       const res = await listFiles({ limit: 100, sortBy: 'modified', sortDir: 'desc' });
@@ -162,11 +206,30 @@ export function CollectionsView() {
     }
   };
 
+  const handlePickExternalFiles = async () => {
+    setAddMenuOpen(false);
+    if (!detail) return;
+    setErrorMsg(null);
+    try {
+      const paths = await pickFilesDialog();
+      if (paths.length === 0) return;
+      await attachExternalFilesToCollection(detail.collection.id, paths);
+      const refreshed = await getCollectionDetail(detail.collection.id);
+      setDetail(refreshed);
+    } catch (err) {
+      const msg = extractErrorMessage(err);
+      if (!isTauriRuntime()) {
+        pushToast(msg, 'info');
+      } else {
+        setErrorMsg(msg);
+      }
+    }
+  };
+
   const handleAttachFile = async (fileId: string) => {
     if (!detail) return;
     try {
-      await addFilesToCollection(detail.collection.id, [fileId]);
-      await refreshOrganization();
+      await attachFilesToCollection(detail.collection.id, [fileId]);
       const refreshed = await getCollectionDetail(detail.collection.id);
       setDetail(refreshed);
     } catch (err) {
@@ -181,6 +244,7 @@ export function CollectionsView() {
       await refreshOrganization();
       const refreshed = await getCollectionDetail(detail.collection.id);
       setDetail(refreshed);
+      pushToast(`Removed file from ${detail.collection.name}`, 'info');
     } catch (err) {
       setErrorMsg(extractErrorMessage(err));
     }
@@ -204,11 +268,19 @@ export function CollectionsView() {
     }
   };
 
+  const isOsDropActive = Boolean(
+    detail &&
+      osDragState.active &&
+      osDragState.targetCollectionId === detail.collection.id &&
+      osDragState.targetZone === 'view',
+  );
+  const isDropActive = Boolean(detail && (internalDragOver || isOsDropActive));
+
   return (
-    <div className="mx-auto max-w-[960px] space-y-5 px-7 py-6">
+    <div className="mx-auto max-w-[1000px] space-y-5 px-7 py-6">
       {activeCollectionId && detail ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
             <div className="space-y-1.5">
               <button
                 type="button"
@@ -222,7 +294,7 @@ export function CollectionsView() {
                 <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
                   {detail.collection.name}
                 </h2>
-                <Badge tone="neutral" className="tabular-nums">
+                <Badge tone="neutral" className="font-mono-code tabular-nums">
                   {detail.files.length} {detail.files.length === 1 ? 'file' : 'files'}
                 </Badge>
                 {detail.collection.tags.map((tag) => (
@@ -239,10 +311,58 @@ export function CollectionsView() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="sm" onClick={() => void handleOpenPicker()}>
-                <FolderPlus className="h-3.5 w-3.5" />
-                <span>Add Files</span>
-              </Button>
+              <div ref={addMenuRef} className="relative">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  aria-haspopup="menu"
+                  aria-expanded={addMenuOpen}
+                  onClick={() => setAddMenuOpen((open) => !open)}
+                >
+                  <FolderPlus className="h-3.5 w-3.5" />
+                  <span>Add Files</span>
+                  <ChevronDown className="h-3 w-3 opacity-80" />
+                </Button>
+
+                {addMenuOpen ? (
+                  <div
+                    role="menu"
+                    aria-label="Add files options"
+                    className="absolute right-0 top-full z-30 mt-1.5 w-[224px] rounded-[7px] border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-overlay)]"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handlePickExternalFiles()}
+                      className="flex w-full items-center gap-2.5 rounded-[5px] px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-active)] transition-colors"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5 shrink-0 text-[var(--btn-primary-text)]" />
+                      <div className="min-w-0">
+                        <div className="font-medium">Add from Computer…</div>
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          Link files directly from disk
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleOpenPicker()}
+                      className="flex w-full items-center gap-2.5 rounded-[5px] px-2.5 py-1.5 text-left text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-active)] transition-colors"
+                    >
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                      <div className="min-w-0">
+                        <div className="font-medium">Link Indexed Files…</div>
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          Pick from your existing library
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
               <Button variant="secondary" size="sm" onClick={openEditForm}>
                 <Pencil className="h-3.5 w-3.5" />
                 <span>Edit</span>
@@ -272,13 +392,13 @@ export function CollectionsView() {
           ) : null}
         </>
       ) : (
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
                 Collections
               </h2>
-              <Badge tone="neutral" className="tabular-nums">
+              <Badge tone="neutral" className="font-mono-code tabular-nums">
                 {collections.length} {collections.length === 1 ? 'collection' : 'collections'}
               </Badge>
             </div>
@@ -365,12 +485,12 @@ export function CollectionsView() {
         </form>
       ) : null}
 
-      {/* Quick file picker drawer when adding files */}
+      {/* Quick file picker drawer when linking indexed library files */}
       {pickerOpen && detail ? (
         <div className="space-y-2.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium text-[var(--text-primary)]">
-              Add indexed files to {detail.collection.name}
+              Link indexed files to {detail.collection.name}
             </span>
             <Button variant="ghost" size="sm" onClick={() => setPickerOpen(false)}>
               Done
@@ -378,21 +498,23 @@ export function CollectionsView() {
           </div>
           {availableFiles.length === 0 ? (
             <p className="text-[12px] text-[var(--text-muted)]">
-              No indexed files available yet. Index a folder in Settings or drag files onto the
-              sidebar collection.
+              No indexed files available yet. Drop files directly from your computer or index a
+              folder in Settings.
             </p>
           ) : (
-            <div className="max-h-[200px] overflow-y-auto divide-y divide-[var(--border-subtle)]">
+            <div className="max-h-[220px] overflow-y-auto divide-y divide-[var(--border-subtle)]">
               {availableFiles.map((file) => {
                 const alreadyIn = detail.files.some((f) => f.id === file.id);
                 return (
                   <div
                     key={file.id}
-                    className="flex items-center justify-between gap-2 py-1.5 text-[12px]"
+                    className="flex items-center justify-between gap-2 px-1 py-2 text-[12px]"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <FileTypeIcon category={file.category} extension={file.extension} />
-                      <span className="truncate text-[var(--text-primary)]">{file.name}</span>
+                      <span className="truncate font-medium text-[var(--text-primary)]">
+                        {file.name}
+                      </span>
                       <span className="truncate font-mono-code text-[11px] text-[var(--text-muted)]">
                         {file.parentDir}
                       </span>
@@ -413,20 +535,104 @@ export function CollectionsView() {
         </div>
       ) : null}
 
-      {/* Main body */}
+      {/* Main body + Dropzone */}
       {activeCollectionId && detail ? (
-        <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <div
+          data-collection-dropzone={detail.collection.id}
+          onDragEnter={(e) => {
+            if (e.dataTransfer.types.includes('application/x-filepilot-file-ids')) {
+              e.preventDefault();
+              dragDepthRef.current += 1;
+              setInternalDragOver(true);
+            }
+          }}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('application/x-filepilot-file-ids')) {
+              e.preventDefault();
+              if (!internalDragOver) setInternalDragOver(true);
+            }
+          }}
+          onDragLeave={() => {
+            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+            if (dragDepthRef.current === 0) {
+              setInternalDragOver(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            dragDepthRef.current = 0;
+            setInternalDragOver(false);
+            const raw = e.dataTransfer.getData('application/x-filepilot-file-ids');
+            if (!raw) return;
+            try {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) {
+                const ids = parsed.filter((id): id is string => typeof id === 'string');
+                if (ids.length > 0) {
+                  void handleAttachFileList(ids);
+                }
+              }
+            } catch {
+              // Ignore malformed drop payload
+            }
+          }}
+          className={cn(
+            'relative rounded-[6px] border transition-colors',
+            isDropActive
+              ? 'border-dashed border-blue-500/50 bg-blue-500/5'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]',
+          )}
+        >
+          {isDropActive ? (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-[6px] bg-blue-500/5 backdrop-blur-[1px]">
+              <div className="inline-flex items-center gap-2 rounded-[7px] border border-blue-500/40 bg-[var(--bg-elevated)] px-3.5 py-2 text-[12px] font-medium text-[var(--btn-primary-text)] shadow-[var(--shadow-overlay)]">
+                <HardDriveUpload className="h-4 w-4" />
+                <span>Drop files to link to {detail.collection.name}</span>
+              </div>
+            </div>
+          ) : null}
+
           {loadingDetail ? (
             <div className="p-4">
               <ListSkeleton rows={4} />
             </div>
           ) : detail.files.length === 0 ? (
             <div className="p-4">
-              <EmptyState
-                icon={Folder}
-                title="This collection has no files yet"
-                description="Drag files from the Library onto this collection in the sidebar or click Add Files above."
-              />
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => void handlePickExternalFiles()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void handlePickExternalFiles();
+                  }
+                }}
+                className="flex cursor-pointer flex-col items-center justify-center gap-3 rounded-[7px] border border-dashed border-[var(--border-default)] bg-[var(--bg-canvas)]/60 px-6 py-10 text-center transition-colors hover:border-blue-500/50 hover:bg-blue-500/5"
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--btn-primary-text)]">
+                  <HardDriveUpload className="h-5 w-5" strokeWidth={1.6} />
+                </div>
+                <div className="space-y-1 max-w-[440px]">
+                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                    Drag &amp; drop files from your computer here, or click to browse
+                  </div>
+                  <p className="text-[12px] text-[var(--text-muted)]">
+                    Files remain in their original disk locations — only paths and metadata are
+                    linked to {detail.collection.name}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleOpenPicker();
+                  }}
+                  className="text-[11px] font-medium text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--text-primary)]"
+                >
+                  or link from indexed library
+                </button>
+              </div>
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-subtle)]">
@@ -435,7 +641,7 @@ export function CollectionsView() {
                   key={file.id}
                   onClick={() => selectFile(file.id, [file.id])}
                   onDoubleClick={() => openFileTab(file)}
-                  className="flex cursor-pointer items-center justify-between gap-3 px-4 py-2.5 hover:bg-[var(--bg-hover)] transition-colors"
+                  className="group flex cursor-pointer items-center justify-between gap-3 px-3 py-2 hover:bg-[var(--bg-hover)] transition-colors"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <FileTypeIcon category={file.category} extension={file.extension} />
@@ -449,9 +655,10 @@ export function CollectionsView() {
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="mr-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    <span className="mr-1.5 font-mono-code text-[11px] text-[var(--text-secondary)] tabular-nums">
                       {formatBytes(file.sizeBytes)}
                     </span>
+                    <FileRowQuickActions file={file} />
                     <button
                       type="button"
                       aria-label={`Move ${file.name} up`}
@@ -460,7 +667,7 @@ export function CollectionsView() {
                         e.stopPropagation();
                         void handleMoveOrder(idx, -1);
                       }}
-                      className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+                      className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-active)] disabled:opacity-30"
                     >
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
@@ -472,7 +679,7 @@ export function CollectionsView() {
                         e.stopPropagation();
                         void handleMoveOrder(idx, 1);
                       }}
-                      className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
+                      className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-active)] disabled:opacity-30"
                     >
                       <ArrowDown className="h-3.5 w-3.5" />
                     </button>
@@ -483,7 +690,7 @@ export function CollectionsView() {
                         e.stopPropagation();
                         void handleRemoveMember(file.id);
                       }}
-                      className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--status-err)]"
+                      className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--status-err)]"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -501,7 +708,7 @@ export function CollectionsView() {
             <EmptyState
               icon={Folder}
               title="No collections created yet"
-              description="Collections let one file belong to University, AI Research, or Personal Projects at the same time while staying in its original folder."
+              description="Collections let one file belong to Physics 2, DSA, or Personal Projects at the same time while staying in its original folder."
               actions={
                 <>
                   <Button variant="primary" size="sm" onClick={openCreateForm}>
@@ -521,14 +728,14 @@ export function CollectionsView() {
                   key={col.id}
                   type="button"
                   onClick={() => selectCollection(col.id)}
-                  className="flex flex-col justify-between gap-3 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-left hover:border-[var(--border-default)] transition-colors"
+                  className="flex flex-col justify-between gap-3 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3.5 text-left hover:border-[var(--border-default)] hover:bg-[var(--bg-active)] transition-colors"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
                         {col.name}
                       </span>
-                      <Badge tone="neutral" className="tabular-nums">
+                      <Badge tone="neutral" className="font-mono-code tabular-nums">
                         {col.fileCount}
                       </Badge>
                     </div>
@@ -553,4 +760,15 @@ export function CollectionsView() {
       )}
     </div>
   );
+
+  async function handleAttachFileList(fileIds: string[]) {
+    if (!detail) return;
+    try {
+      await attachFilesToCollection(detail.collection.id, fileIds);
+      const refreshed = await getCollectionDetail(detail.collection.id);
+      setDetail(refreshed);
+    } catch (err) {
+      setErrorMsg(extractErrorMessage(err));
+    }
+  }
 }

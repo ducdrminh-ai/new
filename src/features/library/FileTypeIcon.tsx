@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import {
   Archive,
   File,
@@ -5,36 +6,130 @@ import {
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import type { FileCategory } from '@/types/file';
 
-export function FileTypeIcon({
-  category,
-  extension,
-  className,
-}: {
-  category: FileCategory;
-  extension?: string;
-  className?: string;
-}) {
-  const ext = extension?.toLowerCase();
-  const baseClass = cn('h-4 w-4 shrink-0', className);
+interface BadgeStyleSpec {
+  icon: LucideIcon;
+  fgVar: string;
+  bgVar: string;
+}
 
-  if (ext === 'csv' || ext === 'tsv' || ext === 'xlsx' || ext === 'xls') {
-    return <FileSpreadsheet className={cn(baseClass, 'text-[var(--status-ok)]')} strokeWidth={1.7} />;
+function resolveFileBadgeSpec(category: FileCategory, ext?: string): BadgeStyleSpec {
+  switch (ext) {
+    case 'pdf':
+      return { icon: FileText, fgVar: 'var(--ft-pdf-fg)', bgVar: 'var(--ft-pdf-bg)' };
+    case 'c':
+    case 'h':
+    case 'cpp':
+    case 'cc':
+    case 'cxx':
+    case 'hpp':
+    case 'hh':
+    case 'ts':
+    case 'tsx':
+      return {
+        icon: FileCode2,
+        fgVar: 'var(--ft-code-blue-fg)',
+        bgVar: 'var(--ft-code-blue-bg)',
+      };
+    case 'xlsx':
+    case 'xls':
+    case 'csv':
+    case 'tsv':
+      return {
+        icon: FileSpreadsheet,
+        fgVar: 'var(--ft-sheet-fg)',
+        bgVar: 'var(--ft-sheet-bg)',
+      };
+    case 'docx':
+    case 'doc':
+    case 'rtf':
+    case 'odt':
+      return { icon: FileText, fgVar: 'var(--ft-docx-fg)', bgVar: 'var(--ft-docx-bg)' };
+    case 'py':
+    case 'rs':
+    case 'go':
+    case 'java':
+    case 'js':
+    case 'jsx':
+    case 'mjs':
+    case 'cjs':
+    case 'sh':
+    case 'zsh':
+    case 'json':
+    case 'yaml':
+    case 'yml':
+    case 'toml':
+      return {
+        icon: FileCode2,
+        fgVar: 'var(--ft-script-fg)',
+        bgVar: 'var(--ft-script-bg)',
+      };
+    case 'md':
+    case 'mdx':
+    case 'txt':
+      return { icon: FileText, fgVar: 'var(--ft-md-fg)', bgVar: 'var(--ft-md-bg)' };
   }
 
   switch (category) {
     case 'document':
-      return <FileText className={cn(baseClass, 'text-[var(--accent)]')} strokeWidth={1.7} />;
+      return { icon: FileText, fgVar: 'var(--ft-md-fg)', bgVar: 'var(--ft-md-bg)' };
     case 'code':
-      return <FileCode2 className={cn(baseClass, 'text-[var(--status-warn)]')} strokeWidth={1.7} />;
+      return { icon: FileCode2, fgVar: 'var(--ft-code-blue-fg)', bgVar: 'var(--ft-code-blue-bg)' };
     case 'image':
-      return <ImageIcon className={cn(baseClass, 'text-[var(--text-secondary)]')} strokeWidth={1.7} />;
+      return { icon: ImageIcon, fgVar: 'var(--ft-img-fg)', bgVar: 'var(--ft-img-bg)' };
     case 'archive':
-      return <Archive className={cn(baseClass, 'text-[var(--text-muted)]')} strokeWidth={1.7} />;
+      return { icon: Archive, fgVar: 'var(--ft-arc-fg)', bgVar: 'var(--ft-arc-bg)' };
     default:
-      return <File className={cn(baseClass, 'text-[var(--text-muted)]')} strokeWidth={1.7} />;
+      return { icon: File, fgVar: 'var(--ft-other-fg)', bgVar: 'var(--ft-other-bg)' };
   }
+}
+
+export function FileTypeIcon({
+  category,
+  extension,
+  size = 'md',
+  className,
+}: {
+  category: FileCategory;
+  extension?: string;
+  size?: 'sm' | 'md' | 'lg';
+  className?: string;
+}) {
+  const ext = extension?.trim().toLowerCase().replace(/^\./, '');
+  const spec = resolveFileBadgeSpec(category, ext);
+  const Icon = spec.icon;
+
+  const boxSizeClass =
+    size === 'sm'
+      ? 'h-4 w-4 rounded-[4px]'
+      : size === 'lg'
+        ? 'h-7 w-7 rounded-[6px]'
+        : 'h-6 w-6 rounded-[5px]';
+
+  const iconSizeClass =
+    size === 'sm' ? 'h-2.5 w-2.5' : size === 'lg' ? 'h-4 w-4' : 'h-3.5 w-3.5';
+
+  const style: CSSProperties = {
+    color: spec.fgVar,
+    backgroundColor: spec.bgVar,
+  };
+
+  return (
+    <span
+      aria-hidden="true"
+      data-file-ext={ext || category}
+      style={style}
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center',
+        boxSizeClass,
+        className,
+      )}
+    >
+      <Icon className={iconSizeClass} strokeWidth={1.85} />
+    </span>
+  );
 }

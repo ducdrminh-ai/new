@@ -4,6 +4,20 @@ All notable changes to FilePilot will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.0] - 2026-12-08
+
+### Changed — Native Desktop UI Overhaul
+- **Surface Layering & Palette (`src/styles/tokens.css`, `src/styles/globals.css`, `Button.tsx`, `Badge.tsx`)**: Deepened dark theme canvas to `#0D0E11`, sidebar to `#111317`, elevated/hover rows to `#171A20`, and active selections to `#1E222B` with subtle `rgba(255, 255, 255, 0.06)` hairline dividers, matched Light theme tokens, muted slate/indigo primary action buttons (`--btn-primary-*`), and refined optical font rendering.
+- **Unified Search, Compact Overview & Popover Status (`TopBar.tsx`, `HomeView.tsx`, `Sidebar.tsx`, `TabBar.tsx`)**: Consolidated search into a single centered `Ctrl K` trigger in `TopBar`, removed the greeting banner and bulky Overview Indexing Status card in favor of category quick-filter pills, `List`/`Grid` toggle, and inline index health, moved `Indexing Status` into a bottom-left sidebar popover, and restyled `TabBar` into flush native desktop tabs with hover close controls.
+- **File Badges & Row Quick-Actions (`FileTypeIcon.tsx`, `FileRowQuickActions.tsx`, `LibraryView.tsx`)**: Added color-coded extension badges (`.pdf`, `.c`/`.cpp`/`.ts`, `.xlsx`/`.csv`, `.docx`, `.py`/`.rs`/`.json`, `.md`/`.txt`, images, archives), monospace metadata with `tabular-nums`, tighter `py-2 px-3` row density, and hover quick-actions (`Open`, `Reveal in Folder`, `Pin to Favorites`, `Copy Path`).
+
+### Added — Collections Native File Picker & OS Drag-and-Drop
+- **Rust External File Linking & Auto-Indexing (`src-tauri/src/db/collections.rs`, `files.rs`, `commands/collections.rs`, `lib.rs`)**: Added `add_external_files_to_collection` and nullable `directory_id` support in `upsert_file_in_tx` so files selected from anywhere on disk or dropped from the OS are automatically indexed (metadata, sampled hash, FTS5 text), deduplicated via `collection_files`, and linked without copying or modifying originals.
+- **Native Picker Dropdown, OS Dropzone & Toasts (`CollectionsView.tsx`, `Sidebar.tsx`, `AppContext.tsx`, `dragDrop.ts`, `Toast.tsx`, `tauri.ts`)**: Added `Add Files` dropdown (`Add from Computer…` via `@tauri-apps/plugin-dialog` + `Link Indexed Files…`), Tauri v2 `onDragDropEvent` + internal drag-and-drop overlays (`Drop files to link to [Collection]`) across the Collection view and sidebar Collections, an interactive empty-state dropzone card, and bottom-right toast notifications (`ToastViewport`).
+
+### Fixed — PDF Viewer Continuous Multi-Page Scrolling
+- **Bounded Layout & Unclipped Zoomed Scroll (`AppShell.tsx`, `ViewerWorkspace.tsx`, `PdfViewer.tsx`)**: Fixed `min-h-0`/`min-w-0` flex constraints through the layout hierarchy, switched the main PDF stage from a static `flex justify-center` container to a continuous vertical + horizontal block scroll viewport wrapping a `w-fit min-w-full` multi-page stack, added lazy `IntersectionObserver` page rendering, bidirectional scroll-to-page/thumbnail synchronization, and smooth thumbnail navigation.
+
 ## [1.0.0] - 2026-12-06
 
 ### Added — Phase 8

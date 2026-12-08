@@ -80,7 +80,7 @@ export function ViewerWorkspace() {
   return (
     <div
       aria-label="Integrated document viewer"
-      className="flex h-full min-h-0 w-full overflow-hidden"
+      className="flex h-full min-h-0 min-w-0 w-full flex-1 overflow-hidden"
     >
       <div
         className={cn(
@@ -93,7 +93,7 @@ export function ViewerWorkspace() {
         <div
           onMouseDown={() => setActivePane(0)}
           className={cn(
-            'flex min-h-0 flex-1 flex-col overflow-hidden',
+            'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
             splitMode && activePane === 0 ? 'ring-1 ring-inset ring-[var(--accent)]/40' : '',
           )}
         >
@@ -113,7 +113,7 @@ export function ViewerWorkspace() {
           <div
             onMouseDown={() => setActivePane(1)}
             className={cn(
-              'flex min-h-0 flex-1 flex-col overflow-hidden',
+              'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
               activePane === 1 ? 'ring-1 ring-inset ring-[var(--accent)]/40' : '',
             )}
           >

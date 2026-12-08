@@ -28,6 +28,7 @@ import { listFiles, searchGlobal } from '@/lib/tauri';
 import type { FileCategory, FileRecord, FileSortBy, SortDirection } from '@/types/file';
 import { getSectionMeta, type NavSectionId } from '@/types/navigation';
 import { FileContextMenu } from './FileContextMenu';
+import { FileRowQuickActions } from './FileRowQuickActions';
 import { FileTypeIcon } from './FileTypeIcon';
 
 export type LibrarySectionId = Extract<
@@ -229,7 +230,7 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
   const rowVirtualizer = useVirtualizer({
     count: viewMode === 'list' ? items.length : 0,
     getScrollElement: () => listParentRef.current,
-    estimateSize: () => 40,
+    estimateSize: () => 38,
     overscan: 12,
     initialRect: { width: 840, height: 560 },
     observeElementRect: (instance, cb) => {
@@ -391,7 +392,7 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
             <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
               {meta.label}
             </h2>
-            <Badge tone="neutral" className="tabular-nums">
+            <Badge tone="neutral" className="font-mono-code tabular-nums">
               {total} {total === 1 ? 'item' : 'items'}
             </Badge>
           </div>
@@ -487,7 +488,7 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
 
       {/* Multi-selection bar */}
       {selectedFileIds.length > 1 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--accent)]/40 bg-[var(--bg-active)] px-3 py-1.5 text-[12px] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--btn-primary-border)] bg-[var(--btn-primary-bg)] px-3 py-1.5 text-[12px] shrink-0">
           <span className="font-medium text-[var(--text-primary)] tabular-nums">
             {selectedFileIds.length} files selected
           </span>
@@ -592,7 +593,7 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
         ) : viewMode === 'list' ? (
           <>
             {/* Table header */}
-            <div className="grid grid-cols-[minmax(200px,2fr)_minmax(120px,1.2fr)_78px_110px_68px] items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)] shrink-0">
+            <div className="grid grid-cols-[minmax(190px,2fr)_minmax(110px,1.1fr)_74px_96px_124px] items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--text-muted)] shrink-0">
               <span>Name</span>
               <span className="hidden sm:block">Folder</span>
               <span className="text-right">Size</span>
@@ -636,7 +637,7 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
                         transform: `translateY(${virtualRow.start}px)`,
                       }}
                       className={cn(
-                        'grid cursor-pointer grid-cols-[minmax(200px,2fr)_minmax(120px,1.2fr)_78px_110px_68px] items-center gap-3 border-b border-[var(--border-subtle)] px-4 text-[12px] transition-colors select-none',
+                        'group grid cursor-pointer grid-cols-[minmax(190px,2fr)_minmax(110px,1.1fr)_74px_96px_124px] items-center gap-3 border-b border-[var(--border-subtle)] px-3 py-2 text-[12px] transition-colors select-none',
                         isSelected
                           ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                           : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]',
@@ -652,34 +653,16 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
                         {file.parentDir}
                       </span>
 
-                      <span className="text-right text-[11px] text-[var(--text-secondary)] tabular-nums">
+                      <span className="text-right font-mono-code text-[11px] text-[var(--text-secondary)] tabular-nums">
                         {formatBytes(file.sizeBytes)}
                       </span>
 
-                      <span className="hidden md:block text-right text-[11px] text-[var(--text-muted)] tabular-nums">
+                      <span className="hidden md:block text-right font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
                         {formatRelativeTime(file.modifiedAt)}
                       </span>
 
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          aria-label={file.isFavorite ? `Unstar ${file.name}` : `Star ${file.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void toggleFileFavorite(file.id);
-                          }}
-                          className={cn(
-                            'rounded-[4px] p-1 transition-colors',
-                            file.isFavorite
-                              ? 'text-[var(--status-warn)]'
-                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]',
-                          )}
-                        >
-                          <Star
-                            className="h-3.5 w-3.5"
-                            fill={file.isFavorite ? 'currentColor' : 'none'}
-                          />
-                        </button>
+                      <div className="flex items-center justify-end gap-0.5">
+                        <FileRowQuickActions file={file} />
                         <button
                           type="button"
                           aria-label={`Actions for ${file.name}`}
@@ -689,7 +672,7 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
                             selectFile(file.id, [file.id]);
                             setContextMenu({ file, x: rect.left - 160, y: rect.bottom + 4 });
                           }}
-                          className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                          className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
                         >
                           <MoreHorizontal className="h-3.5 w-3.5" />
                         </button>
@@ -772,7 +755,8 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
                             <FileTypeIcon
                               category={file.category}
                               extension={file.extension}
-                              className="mt-0.5 h-5 w-5"
+                              size="lg"
+                              className="mt-0.5"
                             />
                             <div className="flex items-center gap-1">
                               <button
@@ -804,7 +788,7 @@ export function LibraryView({ section }: { section: LibrarySectionId }) {
                           <div className="mt-0.5 truncate font-mono-code text-[11px] text-[var(--text-muted)]">
                             {file.parentDir}
                           </div>
-                          <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--text-secondary)] tabular-nums">
+                          <div className="mt-2 flex items-center justify-between font-mono-code text-[11px] text-[var(--text-secondary)] tabular-nums">
                             <span>{formatBytes(file.sizeBytes)}</span>
                             <span>{formatRelativeTime(file.modifiedAt)}</span>
                           </div>

@@ -84,12 +84,12 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 
 - **Debian / Ubuntu (`.deb`)**:
   ```bash
-  sudo apt install ./src-tauri/target/release/bundle/deb/FilePilot_1.0.0_amd64.deb
+  sudo apt install ./src-tauri/target/release/bundle/deb/FilePilot_1.1.0_amd64.deb
   ```
 - **Portable AppImage (`.AppImage`)**:
   ```bash
-  chmod +x ./src-tauri/target/release/bundle/appimage/FilePilot_1.0.0_amd64.AppImage
-  ./src-tauri/target/release/bundle/appimage/FilePilot_1.0.0_amd64.AppImage
+  chmod +x ./src-tauri/target/release/bundle/appimage/FilePilot_1.1.0_amd64.AppImage
+  ./src-tauri/target/release/bundle/appimage/FilePilot_1.1.0_amd64.AppImage
   ```
 
 ---

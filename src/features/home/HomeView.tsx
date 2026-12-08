@@ -1,16 +1,36 @@
-import { Clock, FolderKanban, FolderPlus, HardDrive, Search, Sparkles, Star } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  Clock,
+  FolderKanban,
+  FolderPlus,
+  LayoutGrid,
+  List,
+  Sparkles,
+  Star,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Kbd } from '@/components/ui/Kbd';
+import { IconButton } from '@/components/ui/IconButton';
 import { SectionHeader } from '@/components/ui/SectionHeader';
 import { DashboardSkeleton } from '@/components/ui/Skeleton';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { useApp } from '@/context/appContextStore';
+import { FileRowQuickActions } from '@/features/library/FileRowQuickActions';
 import { FileTypeIcon } from '@/features/library/FileTypeIcon';
-import { formatHeaderDate, getTimeGreeting } from '@/lib/date';
-import { formatBytes, formatRelativeTime } from '@/lib/format';
-import type { FileRecord } from '@/types/file';
+import { cn } from '@/lib/cn';
+import { formatRelativeTime } from '@/lib/format';
+import type { FileCategory, FileRecord } from '@/types/file';
+
+type QuickCategoryFilter = 'all' | FileCategory;
+
+const QUICK_FILTERS: readonly { id: QuickCategoryFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'document', label: 'Documents' },
+  { id: 'code', label: 'Code' },
+  { id: 'image', label: 'Images' },
+  { id: 'archive', label: 'Archives' },
+];
 
 export function HomeView() {
   const {
@@ -19,123 +39,226 @@ export function HomeView() {
     indexingOverview,
     homeDashboard,
     activeProgress,
+    viewMode,
+    setViewMode,
     pickAndAddDirectory,
-    openCommandPalette,
     setActiveSection,
     selectWorkspace,
     selectFile,
     openFileTab,
   } = useApp();
 
+  const [categoryFilter, setCategoryFilter] = useState<QuickCategoryFilter>('all');
+
+  const filterFiles = useMemo(
+    () => (files: FileRecord[]) =>
+      categoryFilter === 'all'
+        ? files
+        : files.filter((file) => file.category === categoryFilter),
+    [categoryFilter],
+  );
+
   if (isHydrating) {
     return <DashboardSkeleton />;
   }
 
-  const now = new Date();
-  const greeting = getTimeGreeting(now);
-  const formattedDate = formatHeaderDate(now);
   const { stats, activeJobIds } = indexingOverview;
   const progressList = Object.values(activeProgress);
   const isScanning = activeJobIds.length > 0 || progressList.length > 0;
   const isTauri = appInfo?.runtime === 'tauri';
 
-  const renderFileList = (files: FileRecord[]) => (
-    <div className="mt-2.5 divide-y divide-[var(--border-subtle)]">
-      {files.slice(0, 5).map((file) => (
-        <button
-          key={file.id}
-          type="button"
-          onClick={() => {
-            selectFile(file.id, [file.id]);
-            setActiveSection('all-files');
-          }}
-          onDoubleClick={() => openFileTab(file)}
-          className="flex w-full items-center justify-between gap-2.5 py-2 text-left hover:bg-[var(--bg-hover)] rounded-[4px] px-1.5 transition-colors"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <FileTypeIcon category={file.category} extension={file.extension} />
-            <div className="min-w-0">
-              <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-                {file.name}
+  const recentFiles = filterFiles(homeDashboard.recentlyOpened);
+  const favoriteFiles = filterFiles(homeDashboard.favorites);
+  const modifiedFiles = filterFiles(homeDashboard.recentlyModified);
+
+  const renderFileItems = (files: FileRecord[]) => {
+    if (viewMode === 'grid') {
+      return (
+        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {files.slice(0, 6).map((file) => (
+            <div
+              key={file.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                selectFile(file.id, [file.id]);
+              }}
+              onDoubleClick={() => openFileTab(file)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  openFileTab(file);
+                } else if (e.key === ' ') {
+                  e.preventDefault();
+                  selectFile(file.id, [file.id]);
+                }
+              }}
+              className="group flex cursor-pointer items-center justify-between gap-2 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-left transition-colors hover:border-[var(--border-default)] hover:bg-[var(--bg-active)]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <FileTypeIcon category={file.category} extension={file.extension} />
+                <div className="min-w-0">
+                  <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                    {file.name}
+                  </div>
+                  <div className="truncate font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                    {formatRelativeTime(file.lastOpenedAt ?? file.modifiedAt)}
+                  </div>
+                </div>
               </div>
-              <div className="truncate font-mono-code text-[10px] text-[var(--text-muted)]">
-                {file.parentDir}
+              <FileRowQuickActions file={file} />
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <div className="mt-2 divide-y divide-[var(--border-subtle)]">
+        {files.slice(0, 5).map((file) => (
+          <div
+            key={file.id}
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              selectFile(file.id, [file.id]);
+            }}
+            onDoubleClick={() => openFileTab(file)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                openFileTab(file);
+              } else if (e.key === ' ') {
+                e.preventDefault();
+                selectFile(file.id, [file.id]);
+              }
+            }}
+            className="group flex cursor-pointer items-center justify-between gap-2.5 rounded-[4px] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <FileTypeIcon category={file.category} extension={file.extension} />
+              <div className="min-w-0">
+                <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+                  {file.name}
+                </div>
+                <div className="truncate font-mono-code text-[10px] text-[var(--text-muted)]">
+                  {file.parentDir}
+                </div>
               </div>
             </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <FileRowQuickActions file={file} />
+              <span className="font-mono-code text-[11px] text-[var(--text-muted)] tabular-nums">
+                {formatRelativeTime(file.lastOpenedAt ?? file.modifiedAt)}
+              </span>
+            </div>
           </div>
-          <span className="shrink-0 text-[11px] text-[var(--text-muted)] tabular-nums">
-            {formatRelativeTime(file.lastOpenedAt ?? file.modifiedAt)}
-          </span>
-        </button>
-      ))}
-    </div>
-  );
+        ))}
+      </div>
+    );
+  };
 
   return (
-    <div className="mx-auto max-w-[960px] space-y-6 px-7 py-6">
-      {/* Header row */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            {greeting}
-          </h2>
-          <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">{formattedDate}</p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setActiveSection('settings')}
-          className="flex items-center gap-2 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-[var(--text-primary)] transition-colors"
+    <div className="mx-auto max-w-[1040px] space-y-5 px-6 py-5">
+      {/* Compact utility-first header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+        <div
+          role="group"
+          aria-label="Quick category filter"
+          className="flex flex-wrap items-center gap-1"
         >
-          <StatusDot
-            state={isScanning ? 'indexing' : stats.directoriesCount > 0 ? 'ok' : 'idle'}
-          />
-          <span className="tabular-nums">
-            {isScanning
-              ? 'Scanning folders…'
-              : `${stats.directoriesCount} ${stats.directoriesCount === 1 ? 'folder' : 'folders'} indexed`}
-          </span>
-          <Badge tone="neutral">Local-first</Badge>
-        </button>
-      </div>
-
-      {/* Global search bar trigger */}
-      <button
-        type="button"
-        onClick={() => openCommandPalette('search')}
-        aria-label="Search files, notes, and workspaces"
-        className="flex h-10 w-full items-center justify-between gap-3 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-left hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] transition-colors"
-      >
-        <span className="flex items-center gap-2.5 min-w-0">
-          <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.75} />
-          <span className="text-[13px] text-[var(--text-muted)] truncate">
-            Search files, notes, workspaces, or run a command…
-          </span>
-        </span>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Kbd>Ctrl K</Kbd>
+          {QUICK_FILTERS.map((filter) => {
+            const active = categoryFilter === filter.id;
+            return (
+              <button
+                key={filter.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setCategoryFilter(filter.id)}
+                className={cn(
+                  'h-7 rounded-[5px] px-2.5 text-[12px] font-medium transition-colors',
+                  active
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+                )}
+              >
+                {filter.label}
+              </button>
+            );
+          })}
         </div>
-      </button>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setActiveSection('settings')}
+            className="flex h-7 items-center gap-2 rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-default)] hover:text-[var(--text-primary)]"
+          >
+            <StatusDot
+              state={isScanning ? 'indexing' : stats.directoriesCount > 0 ? 'ok' : 'idle'}
+            />
+            <span className="font-mono-code tabular-nums">
+              {isScanning
+                ? `Scanning (${progressList[0]?.scannedFiles ?? 0})…`
+                : `${stats.activeFilesCount.toLocaleString()} files indexed · ${stats.directoriesCount} ${stats.directoriesCount === 1 ? 'dir' : 'dirs'}`}
+            </span>
+          </button>
+
+          <div
+            role="group"
+            aria-label="Overview layout"
+            className="flex items-center rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
+          >
+            <IconButton
+              label="List layout"
+              active={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              size="sm"
+            >
+              <List className="h-3.5 w-3.5" />
+            </IconButton>
+            <IconButton
+              label="Grid layout"
+              active={viewMode === 'grid'}
+              onClick={() => setViewMode('grid')}
+              size="sm"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </IconButton>
+          </div>
+
+          {isTauri ? (
+            <Button variant="primary" size="sm" onClick={() => void pickAndAddDirectory()}>
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>Add Folder</span>
+            </Button>
+          ) : null}
+        </div>
+      </div>
 
       {/* Four core sections */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
           <SectionHeader
             title="Recently Opened"
-            count={homeDashboard.recentlyOpened.length}
+            count={recentFiles.length}
             action={
               <Button variant="ghost" size="sm" onClick={() => setActiveSection('recent')}>
                 View all
               </Button>
             }
           />
-          {homeDashboard.recentlyOpened.length > 0 ? (
-            renderFileList(homeDashboard.recentlyOpened)
+          {recentFiles.length > 0 ? (
+            renderFileItems(recentFiles)
           ) : (
             <EmptyState
               compact
               icon={Clock}
-              title="No recently opened files"
+              title={
+                categoryFilter === 'all'
+                  ? 'No recently opened files'
+                  : `No recent ${categoryFilter} files`
+              }
               description="Files you inspect or open inside FilePilot appear here for quick return."
             />
           )}
@@ -144,20 +267,24 @@ export function HomeView() {
         <section className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
           <SectionHeader
             title="Favorites"
-            count={homeDashboard.favorites.length}
+            count={favoriteFiles.length}
             action={
               <Button variant="ghost" size="sm" onClick={() => setActiveSection('favorites')}>
                 View all
               </Button>
             }
           />
-          {homeDashboard.favorites.length > 0 ? (
-            renderFileList(homeDashboard.favorites)
+          {favoriteFiles.length > 0 ? (
+            renderFileItems(favoriteFiles)
           ) : (
             <EmptyState
               compact
               icon={Star}
-              title="No favorite items yet"
+              title={
+                categoryFilter === 'all'
+                  ? 'No favorite items yet'
+                  : `No favorite ${categoryFilter} items`
+              }
               description="Star important files with Ctrl+Shift+F to keep them one keystroke away."
             />
           )}
@@ -166,21 +293,25 @@ export function HomeView() {
         <section className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
           <SectionHeader
             title="Recently Modified"
-            count={homeDashboard.recentlyModified.length}
+            count={modifiedFiles.length}
             action={
               <Button variant="ghost" size="sm" onClick={() => setActiveSection('all-files')}>
                 Browse library
               </Button>
             }
           />
-          {homeDashboard.recentlyModified.length > 0 ? (
-            renderFileList(homeDashboard.recentlyModified)
+          {modifiedFiles.length > 0 ? (
+            renderFileItems(modifiedFiles)
           ) : (
             <EmptyState
               compact
               icon={Sparkles}
-              title="No indexed file activity yet"
-              description="Add folders below to start indexing local files without copying or moving them."
+              title={
+                categoryFilter === 'all'
+                  ? 'No indexed file activity yet'
+                  : `No modified ${categoryFilter} files`
+              }
+              description="Add folders in Settings to start indexing local files without copying or moving them."
             />
           )}
         </section>
@@ -196,13 +327,13 @@ export function HomeView() {
             }
           />
           {homeDashboard.frequentWorkspaces.length > 0 ? (
-            <div className="mt-2.5 divide-y divide-[var(--border-subtle)]">
+            <div className="mt-2 divide-y divide-[var(--border-subtle)]">
               {homeDashboard.frequentWorkspaces.slice(0, 4).map((ws) => (
                 <button
                   key={ws.id}
                   type="button"
                   onClick={() => selectWorkspace(ws.id)}
-                  className="flex w-full items-center justify-between gap-2.5 py-2 text-left hover:bg-[var(--bg-hover)] rounded-[4px] px-1.5 transition-colors"
+                  className="flex w-full items-center justify-between gap-2.5 rounded-[4px] px-3 py-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
                 >
                   <div className="min-w-0">
                     <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
@@ -212,7 +343,7 @@ export function HomeView() {
                       {ws.description || `${ws.fileCount} files · ${ws.noteCount} notes`}
                     </div>
                   </div>
-                  <Badge tone="neutral" className="tabular-nums">
+                  <Badge tone="neutral" className="font-mono-code tabular-nums">
                     {ws.fileCount} files
                   </Badge>
                 </button>
@@ -228,45 +359,6 @@ export function HomeView() {
           )}
         </section>
       </div>
-
-      {/* Indexing status strip */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-            <HardDrive className="h-4 w-4" strokeWidth={1.6} />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                Indexing Status
-              </span>
-              <Badge tone="neutral">{isTauri ? 'Tauri Desktop' : 'Browser Preview'}</Badge>
-              {isScanning && progressList[0] ? (
-                <Badge tone="accent" className="tabular-nums">
-                  {progressList[0].scannedFiles} scanned
-                </Badge>
-              ) : null}
-            </div>
-            <p className="text-[12px] text-[var(--text-secondary)] tabular-nums truncate">
-              {stats.directoriesCount} directories · {stats.activeFilesCount} files (
-              {formatBytes(stats.totalSizeBytes)}) · Original filesystem remains source of truth
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {isTauri ? (
-            <Button variant="primary" size="sm" onClick={() => void pickAndAddDirectory()}>
-              <FolderPlus className="h-3.5 w-3.5" />
-              <span>Add Folder</span>
-            </Button>
-          ) : null}
-          <Button variant="secondary" size="sm" onClick={() => setActiveSection('settings')}>
-            <FolderPlus className="h-3.5 w-3.5" />
-            <span>Indexing Settings</span>
-          </Button>
-        </div>
-      </section>
     </div>
   );
 }

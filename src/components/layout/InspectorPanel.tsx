@@ -147,7 +147,8 @@ export function InspectorPanel() {
                 <FileTypeIcon
                   category={file.category}
                   extension={file.extension}
-                  className="mt-0.5 h-5 w-5"
+                  size="lg"
+                  className="mt-0.5"
                 />
                 <div className="min-w-0">
                   <h3 className="text-[13px] font-semibold text-[var(--text-primary)] break-words select-text">

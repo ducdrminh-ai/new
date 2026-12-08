@@ -1,11 +1,21 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::db::activity::record_activity;
-use crate::db::files::{map_file_record, FileRecord, FILE_SELECT_FROM};
+use crate::db::files::{
+    find_directory_containing_path, get_file_record, map_file_record, upsert_file_in_tx,
+    FileRecord, FileStatus, FileUpsert, FILE_SELECT_FROM,
+};
 use crate::error::AppError;
+use crate::indexer::metadata::{
+    compute_sampled_hash, extract_file_metadata, extract_indexable_text,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +36,15 @@ pub struct CollectionSummary {
 pub struct CollectionDetail {
     pub collection: CollectionSummary,
     pub files: Vec<FileRecord>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddExternalFilesResult {
+    pub added_count: usize,
+    pub duplicate_count: usize,
+    pub skipped_count: usize,
+    pub added_files: Vec<FileRecord>,
 }
 
 fn normalize_tags(tags: Vec<String>) -> Vec<String> {
@@ -361,6 +380,147 @@ pub fn add_files_to_collection(
     Ok(added)
 }
 
+pub fn add_external_files_to_collection(
+    conn: &mut Connection,
+    collection_id: &str,
+    paths: &[String],
+) -> Result<AddExternalFilesResult, AppError> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM collections WHERE id = ?1)",
+        params![collection_id],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Err(AppError::NotFound(format!(
+            "Collection not found: {collection_id}"
+        )));
+    }
+
+    let tx = conn.transaction()?;
+    let mut next_order: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM collection_files WHERE collection_id = ?1",
+        params![collection_id],
+        |r| r.get(0),
+    )?;
+    let now = Utc::now().to_rfc3339();
+    let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut added_ids: Vec<String> = Vec::new();
+    let mut duplicate_count = 0usize;
+    let mut skipped_count = 0usize;
+
+    for raw_path in paths {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let resolved_path = fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+        let Ok(fs_meta) = fs::metadata(&resolved_path) else {
+            skipped_count += 1;
+            continue;
+        };
+        if !fs_meta.is_file() {
+            skipped_count += 1;
+            continue;
+        }
+
+        let normalized_path = resolved_path.to_string_lossy().into_owned();
+        if !seen_paths.insert(normalized_path.clone()) {
+            duplicate_count += 1;
+            continue;
+        }
+
+        let existing: Option<(String, String)> = tx
+            .query_row(
+                "SELECT id, status FROM files WHERE path = ?1",
+                params![normalized_path],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        let file_id = match existing {
+            Some((id, status)) if status == "active" => id,
+            maybe_missing => {
+                let meta = extract_file_metadata(&resolved_path, &fs_meta)?;
+                let content_hash = compute_sampled_hash(&resolved_path, meta.size_bytes);
+                let extracted_text =
+                    extract_indexable_text(&resolved_path, meta.category, meta.size_bytes);
+                let text_indexed_at = extracted_text.as_ref().map(|_| now.clone());
+                let directory_id =
+                    find_directory_containing_path(&tx, &resolved_path)?.unwrap_or_default();
+                let candidate_id = maybe_missing
+                    .map(|(id, _)| id)
+                    .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+                let upsert = FileUpsert {
+                    id: candidate_id,
+                    directory_id,
+                    path: meta.path,
+                    parent_dir: meta.parent_dir,
+                    name: meta.name,
+                    stem: meta.stem,
+                    extension: meta.extension,
+                    category: meta.category,
+                    mime_type: meta.mime_type,
+                    size_bytes: meta.size_bytes,
+                    created_at: meta.created_at,
+                    modified_at: meta.modified_at,
+                    last_indexed_at: now.clone(),
+                    content_hash,
+                    fs_dev: meta.fs_dev,
+                    fs_ino: meta.fs_ino,
+                    status: FileStatus::Active,
+                    extracted_text,
+                    text_indexed_at,
+                };
+
+                upsert_file_in_tx(&tx, &upsert)?
+            }
+        };
+
+        let changed = tx.execute(
+            "INSERT OR IGNORE INTO collection_files (collection_id, file_id, sort_order, added_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![collection_id, file_id, next_order, now],
+        )?;
+        if changed > 0 {
+            next_order += 1;
+            added_ids.push(file_id);
+        } else {
+            duplicate_count += 1;
+        }
+    }
+
+    if !added_ids.is_empty() {
+        tx.execute(
+            "UPDATE collections SET updated_at = ?2 WHERE id = ?1",
+            params![collection_id, now],
+        )?;
+        let meta_json = format!(r#"{{"addedCount":{}}}"#, added_ids.len());
+        record_activity(
+            &tx,
+            "collection",
+            collection_id,
+            "modified",
+            Some(&meta_json),
+        )?;
+    }
+
+    tx.commit()?;
+
+    let mut added_files = Vec::with_capacity(added_ids.len());
+    for file_id in &added_ids {
+        added_files.push(get_file_record(conn, file_id)?);
+    }
+
+    Ok(AddExternalFilesResult {
+        added_count: added_files.len(),
+        duplicate_count,
+        skipped_count,
+        added_files,
+    })
+}
+
 pub fn remove_file_from_collection(
     conn: &Connection,
     collection_id: &str,
@@ -403,13 +563,15 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        add_files_to_collection, create_collection, delete_collection, get_collection_detail,
-        list_collections, remove_file_from_collection, reorder_collection_files, update_collection,
+        add_external_files_to_collection, add_files_to_collection, create_collection,
+        delete_collection, get_collection_detail, list_collections, remove_file_from_collection,
+        reorder_collection_files, update_collection,
     };
     use crate::db::directories::{insert_directory, validate_directory_path};
     use crate::db::files::{list_files_paged, FileListQuery};
     use crate::db::Database;
     use crate::indexer::scanner::scan_directory;
+    use crate::search::{search_global, SearchQuery};
 
     #[test]
     fn organizes_files_virtually_across_multiple_collections_without_touching_disk() {
@@ -507,5 +669,108 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(fs::read(&file_a).unwrap(), b"pdf bytes");
         assert_eq!(fs::read(&file_b).unwrap(), b"markdown bytes");
+    }
+
+    #[test]
+    fn links_external_files_with_auto_indexing_deduplication_and_skip_counts() {
+        let workspace = tempdir().unwrap();
+        let indexed_dir = workspace.path().join("indexed");
+        let external_dir = workspace.path().join("physics");
+        let empty_subdir = external_dir.join("subfolder");
+        fs::create_dir_all(&indexed_dir).unwrap();
+        fs::create_dir_all(&empty_subdir).unwrap();
+
+        let indexed_file = indexed_dir.join("algorithm.c");
+        let ext_file_1 = external_dir.join("mechanics_notes.md");
+        let ext_file_2 = external_dir.join("lab_data.csv");
+        fs::write(&indexed_file, b"int main(void) { return 0; }").unwrap();
+        fs::write(
+            &ext_file_1,
+            b"# Electromagnetic wave equation\nGauss law notes",
+        )
+        .unwrap();
+        fs::write(&ext_file_2, b"trial,velocity\n1,9.81\n").unwrap();
+
+        let db = Database::open_in_memory().unwrap();
+        let canonical = validate_directory_path(indexed_dir.to_str().unwrap()).unwrap();
+        let dir = db
+            .with_conn(|conn| insert_directory(conn, &canonical, None))
+            .unwrap();
+        scan_directory(&db, &dir, "c1", &AtomicBool::new(false), |_| {}).unwrap();
+
+        let col = db
+            .with_conn_mut(|conn| create_collection(conn, "Physics 2", "Course refs", None, vec![]))
+            .unwrap();
+
+        // 1. Link two standalone files NOT inside any indexed directory.
+        let res1 = db
+            .with_conn_mut(|conn| {
+                add_external_files_to_collection(
+                    conn,
+                    &col.id,
+                    &[
+                        ext_file_1.to_string_lossy().into_owned(),
+                        ext_file_2.to_string_lossy().into_owned(),
+                    ],
+                )
+            })
+            .unwrap();
+        assert_eq!(res1.added_count, 2);
+        assert_eq!(res1.duplicate_count, 0);
+        assert_eq!(res1.skipped_count, 0);
+        assert_eq!(res1.added_files.len(), 2);
+        assert!(res1.added_files[0].directory_id.is_none());
+        assert_eq!(res1.added_files[0].extension, "md");
+        assert_eq!(res1.added_files[1].extension, "csv");
+
+        // Auto-indexed external files should be searchable via SQLite FTS5.
+        let search_hits = db
+            .with_conn(|conn| {
+                search_global(
+                    conn,
+                    &SearchQuery {
+                        query: "Electromagnetic".to_string(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(search_hits.files.len(), 1);
+        assert_eq!(search_hits.files[0].file.name, "mechanics_notes.md");
+
+        // 2. Link indexed file + duplicates + folder + missing path in a single batch.
+        let missing_path = external_dir.join("does_not_exist.pdf");
+        let res2 = db
+            .with_conn_mut(|conn| {
+                add_external_files_to_collection(
+                    conn,
+                    &col.id,
+                    &[
+                        ext_file_1.to_string_lossy().into_owned(),
+                        ext_file_1.to_string_lossy().into_owned(),
+                        indexed_file.to_string_lossy().into_owned(),
+                        empty_subdir.to_string_lossy().into_owned(),
+                        missing_path.to_string_lossy().into_owned(),
+                    ],
+                )
+            })
+            .unwrap();
+        assert_eq!(res2.added_count, 1);
+        assert_eq!(res2.duplicate_count, 2);
+        assert_eq!(res2.skipped_count, 2);
+        assert_eq!(res2.added_files[0].name, "algorithm.c");
+        assert_eq!(
+            res2.added_files[0].directory_id.as_deref(),
+            Some(dir.id.as_str())
+        );
+
+        let detail = db
+            .with_conn(|conn| get_collection_detail(conn, &col.id))
+            .unwrap();
+        assert_eq!(detail.files.len(), 3);
+        assert_eq!(
+            fs::read(&ext_file_1).unwrap(),
+            b"# Electromagnetic wave equation\nGauss law notes"
+        );
     }
 }

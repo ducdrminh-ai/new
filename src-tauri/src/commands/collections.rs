@@ -1,9 +1,10 @@
 use crate::db::collections::{
+    add_external_files_to_collection as db_add_external_files,
     add_files_to_collection as db_add_files, create_collection as db_create_collection,
     delete_collection as db_delete_collection, get_collection_detail as db_get_detail,
     list_collections as db_list_collections, remove_file_from_collection as db_remove_file,
     reorder_collection_files as db_reorder_files, update_collection as db_update_collection,
-    CollectionDetail, CollectionSummary,
+    AddExternalFilesResult, CollectionDetail, CollectionSummary,
 };
 use crate::error::AppError;
 use crate::state::AppState;
@@ -77,6 +78,17 @@ pub fn add_files_to_collection(
     state
         .db
         .with_conn_mut(|conn| db_add_files(conn, &collection_id, &file_ids))
+}
+
+#[tauri::command]
+pub fn add_external_files_to_collection(
+    state: tauri::State<'_, AppState>,
+    collection_id: String,
+    paths: Vec<String>,
+) -> Result<AddExternalFilesResult, AppError> {
+    state
+        .db
+        .with_conn_mut(|conn| db_add_external_files(conn, &collection_id, &paths))
 }
 
 #[tauri::command]

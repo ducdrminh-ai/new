@@ -1,4 +1,5 @@
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { ToastViewport } from '@/components/ui/Toast';
 import { useApp } from '@/context/appContextStore';
 import { CollectionsView } from '@/features/collections/CollectionsView';
 import { HomeView } from '@/features/home/HomeView';
@@ -49,12 +50,12 @@ export function AppShell() {
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-[5px] focus:bg-[var(--accent)] focus:px-3 focus:py-1.5 focus:text-[12px] focus:font-medium focus:text-[var(--accent-fg)]"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-[5px] focus:bg-[var(--btn-primary-bg)] focus:px-3 focus:py-1.5 focus:text-[12px] focus:font-medium focus:text-[var(--btn-primary-text)] focus:border focus:border-[var(--btn-primary-border)]"
       >
         Skip to main content
       </a>
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <TopBar />
         <TabBar />
         <main
@@ -62,8 +63,8 @@ export function AppShell() {
           tabIndex={-1}
           className={
             showingViewer
-              ? 'flex-1 overflow-hidden bg-[var(--bg-canvas)] focus:outline-none'
-              : 'flex-1 overflow-y-auto bg-[var(--bg-canvas)] focus:outline-none'
+              ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)] focus:outline-none'
+              : 'min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--bg-canvas)] focus:outline-none'
           }
         >
           {showingViewer ? (
@@ -84,6 +85,7 @@ export function AppShell() {
       <CommandPalette />
       <ShortcutsModal />
       <FileActionModals />
+      <ToastViewport />
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {liveAnnouncement}
       </div>

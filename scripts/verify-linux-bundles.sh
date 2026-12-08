@@ -10,14 +10,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "=== Locating Linux Release Bundles ==="
-DEB="$(find "$ROOT_DIR/src-tauri/target/release/bundle/deb" -maxdepth 1 -name '*.deb' | head -n 1)"
+EXPECTED_VERSION="$(node -p "require('$ROOT_DIR/package.json').version")"
+
+echo "=== Locating Linux Release Bundles (v${EXPECTED_VERSION}) ==="
+DEB="$ROOT_DIR/src-tauri/target/release/bundle/deb/FilePilot_${EXPECTED_VERSION}_amd64.deb"
+if [[ ! -f "$DEB" ]]; then
+  DEB="$(find "$ROOT_DIR/src-tauri/target/release/bundle/deb" -maxdepth 1 -name '*.deb' | head -n 1)"
+fi
 if [[ -z "$DEB" || ! -f "$DEB" ]]; then
   echo "ERROR: No .deb bundle found under src-tauri/target/release/bundle/deb" >&2
   exit 1
 fi
 
-APPIMAGE="$(find "$ROOT_DIR/src-tauri/target/release/bundle/appimage" -maxdepth 1 -name '*.AppImage' | head -n 1)"
+APPIMAGE="$ROOT_DIR/src-tauri/target/release/bundle/appimage/FilePilot_${EXPECTED_VERSION}_amd64.AppImage"
+if [[ ! -f "$APPIMAGE" ]]; then
+  APPIMAGE="$(find "$ROOT_DIR/src-tauri/target/release/bundle/appimage" -maxdepth 1 -name '*.AppImage' | head -n 1)"
+fi
 if [[ -z "$APPIMAGE" || ! -f "$APPIMAGE" ]]; then
   echo "ERROR: No .AppImage bundle found under src-tauri/target/release/bundle/appimage" >&2
   exit 1
@@ -34,7 +42,7 @@ echo "=== Verifying .deb Metadata & Contents ==="
 DEB_INFO="$(dpkg-deb --info "$DEB")"
 echo "$DEB_INFO"
 echo "$DEB_INFO" | grep -Eq "Package: file-?pilot"
-echo "$DEB_INFO" | grep -q "Version: 1.0.0"
+echo "$DEB_INFO" | grep -q "Version: ${EXPECTED_VERSION}"
 echo "$DEB_INFO" | grep -q "Section: utils"
 echo "$DEB_INFO" | grep -q "Priority: optional"
 

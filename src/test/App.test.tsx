@@ -37,9 +37,24 @@ describe('FilePilot Desktop Foundation', () => {
     });
 
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open global search' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Quick category filter' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Overview layout' })).toBeInTheDocument();
+    expect(screen.getByText(/0 files indexed · 0 dirs/i)).toBeInTheDocument();
     expect(screen.getByText('Recently Opened')).toBeInTheDocument();
     expect(screen.getByText('Frequently Accessed Workspaces')).toBeInTheDocument();
-    expect(screen.getByText('Indexing Status')).toBeInTheDocument();
+    expect(screen.queryByText(/good (morning|afternoon|evening)/i)).not.toBeInTheDocument();
+
+    // Indexing Status now lives in the compact sidebar footer popover
+    expect(screen.queryByRole('dialog', { name: 'Indexing Status' })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Indexing status summary' }));
+    const statusPopover = screen.getByRole('dialog', { name: 'Indexing Status' });
+    expect(statusPopover).toBeInTheDocument();
+    expect(within(statusPopover).getByText('Indexed folders')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Indexing Status' })).not.toBeInTheDocument();
   });
 
   it('defaults to dark theme and switches cleanly between dark and light themes via sidebar and settings', async () => {

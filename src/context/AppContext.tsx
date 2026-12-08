@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ToastItem } from '@/components/ui/Toast';
+import { resolveCollectionDropTarget } from '@/lib/dragDrop';
 import {
+  addExternalFilesToCollection,
   addFilesToCollection,
   addFilesToWorkspace,
   addIndexedDirectory,
@@ -24,6 +27,7 @@ import {
   saveOpenTabs,
   saveUiPreferences,
   subscribeToIndexingEvents,
+  subscribeToOsFileDrop,
   toggleDirectoryPause as toggleDirectoryPauseIpc,
   toggleFavorite as toggleFavoriteIpc,
   triggerReindex as triggerReindexIpc,
@@ -37,7 +41,11 @@ import {
 } from '@/types/indexing';
 import type { NavSectionId } from '@/types/navigation';
 import { getSectionMeta } from '@/types/navigation';
-import type { CollectionSummary, WorkspaceSummary } from '@/types/organization';
+import type {
+  AddExternalFilesResult,
+  CollectionSummary,
+  WorkspaceSummary,
+} from '@/types/organization';
 import {
   DEFAULT_PREFERENCES,
   type AppInfo,
@@ -52,6 +60,7 @@ import {
   type CommandPaletteMode,
   type FileActionModalKind,
   type FileActionModalState,
+  type OsDragState,
 } from './appContextStore';
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -112,6 +121,58 @@ export function AppProvider({ children, initialSection = 'overview' }: AppProvid
     page: number;
     seq: number;
   } | null>(null);
+
+  const [osDragState, setOsDragState] = useState<OsDragState>({
+    active: false,
+    pathsCount: 0,
+    targetCollectionId: null,
+    targetZone: null,
+  });
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const activeSectionRef = useRef<NavSectionId>(activeSection);
+  const activeCollectionIdRef = useRef<string | null>(activeCollectionId);
+  const osDragTargetRef = useRef<{
+    collectionId: string;
+    zone: 'sidebar' | 'view';
+    pathsCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    activeSectionRef.current = activeSection;
+    activeCollectionIdRef.current = activeCollectionId;
+  }, [activeCollectionId, activeSection]);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    const existingTimer = toastTimersRef.current.get(id);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (message: string, tone: ToastItem['tone'] = 'info') => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+      const timer = window.setTimeout(() => {
+        dismissToast(id);
+      }, 4000);
+      toastTimersRef.current.set(id, timer);
+    },
+    [dismissToast],
+  );
 
   const updatePreferences = useCallback(
     (updater: (prev: UiPreferences) => UiPreferences, persist = true) => {
@@ -807,14 +868,159 @@ export function AppProvider({ children, initialSection = 'overview' }: AppProvid
     async (collectionId: string, fileIds: string[]) => {
       if (fileIds.length === 0) return;
       try {
-        await addFilesToCollection(collectionId, fileIds);
+        const added = await addFilesToCollection(collectionId, fileIds);
         await refreshOrganization();
+        const colName =
+          collections.find((c) => c.id === collectionId)?.name ?? 'collection';
+        if (added > 0) {
+          pushToast(
+            `Added ${added} ${added === 1 ? 'file' : 'files'} to ${colName}`,
+            'success',
+          );
+        } else {
+          pushToast(`Already linked in ${colName}`, 'info');
+        }
       } catch (err) {
-        setIndexingError(extractErrorMessage(err));
+        const msg = extractErrorMessage(err);
+        setIndexingError(msg);
+        pushToast(msg, 'error');
       }
     },
-    [refreshOrganization],
+    [collections, pushToast, refreshOrganization],
   );
+
+  const attachExternalFilesToCollection = useCallback(
+    async (collectionId: string, paths: string[]): Promise<AddExternalFilesResult | null> => {
+      if (paths.length === 0) return null;
+      try {
+        const res = await addExternalFilesToCollection(collectionId, paths);
+        await refreshIndexing();
+        const colName =
+          collections.find((c) => c.id === collectionId)?.name ?? 'collection';
+
+        if (res.addedCount > 0) {
+          const suffixes: string[] = [];
+          if (res.duplicateCount > 0) {
+            suffixes.push(`${res.duplicateCount} already linked`);
+          }
+          if (res.skippedCount > 0) {
+            suffixes.push(`${res.skippedCount} skipped`);
+          }
+          const suffixText = suffixes.length > 0 ? ` (${suffixes.join(', ')})` : '';
+          pushToast(
+            `Added ${res.addedCount} ${res.addedCount === 1 ? 'file' : 'files'} to ${colName}${suffixText}`,
+            'success',
+          );
+        } else if (res.duplicateCount > 0) {
+          pushToast(
+            res.duplicateCount === 1
+              ? `Already linked in ${colName}`
+              : `${res.duplicateCount} files already linked in ${colName}`,
+            'info',
+          );
+        } else if (res.skippedCount > 0) {
+          pushToast(
+            'Skipped folders or unavailable files — drop individual files to link',
+            'info',
+          );
+        }
+
+        return res;
+      } catch (err) {
+        const msg = extractErrorMessage(err);
+        setIndexingError(msg);
+        pushToast(msg, 'error');
+        return null;
+      }
+    },
+    [collections, pushToast, refreshIndexing],
+  );
+
+  const attachExternalRef = useRef(attachExternalFilesToCollection);
+  useEffect(() => {
+    attachExternalRef.current = attachExternalFilesToCollection;
+  }, [attachExternalFilesToCollection]);
+
+  useEffect(() => {
+    let mounted = true;
+    let unlisten: (() => void) | undefined;
+
+    void subscribeToOsFileDrop((payload) => {
+      if (!mounted) return;
+
+      if (payload.type === 'leave') {
+        osDragTargetRef.current = null;
+        setOsDragState({
+          active: false,
+          pathsCount: 0,
+          targetCollectionId: null,
+          targetZone: null,
+        });
+        return;
+      }
+
+      if (payload.type === 'enter' || payload.type === 'over') {
+        const resolved = resolveCollectionDropTarget(payload.position);
+        const fallbackTarget =
+          !resolved &&
+          activeSectionRef.current === 'collections' &&
+          activeCollectionIdRef.current
+            ? { collectionId: activeCollectionIdRef.current, zone: 'view' as const }
+            : null;
+        const target = resolved ?? fallbackTarget;
+        const nextCount =
+          payload.type === 'enter'
+            ? payload.paths.length
+            : (osDragTargetRef.current?.pathsCount ?? 0);
+
+        osDragTargetRef.current = target
+          ? { collectionId: target.collectionId, zone: target.zone, pathsCount: nextCount }
+          : null;
+
+        setOsDragState({
+          active: true,
+          pathsCount: nextCount,
+          targetCollectionId: target?.collectionId ?? null,
+          targetZone: target?.zone ?? null,
+        });
+        return;
+      }
+
+      if (payload.type === 'drop') {
+        const resolved = resolveCollectionDropTarget(payload.position);
+        const previousTarget = osDragTargetRef.current;
+        const fallbackTarget =
+          previousTarget ??
+          (activeSectionRef.current === 'collections' && activeCollectionIdRef.current
+            ? { collectionId: activeCollectionIdRef.current, zone: 'view' as const }
+            : null);
+        const target = resolved ?? fallbackTarget;
+
+        osDragTargetRef.current = null;
+        setOsDragState({
+          active: false,
+          pathsCount: 0,
+          targetCollectionId: null,
+          targetZone: null,
+        });
+
+        if (target && payload.paths.length > 0) {
+          void attachExternalRef.current(target.collectionId, payload.paths);
+        }
+      }
+    }).then((fn) => {
+      if (mounted) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unlisten?.();
+    };
+  }, []);
 
   const attachFilesToWorkspace = useCallback(
     async (workspaceId: string, fileIds: string[]) => {
@@ -1127,9 +1333,14 @@ export function AppProvider({ children, initialSection = 'overview' }: AppProvid
       selectWorkspace,
       refreshOrganization,
       attachFilesToCollection,
+      attachExternalFilesToCollection,
       attachFilesToWorkspace,
       removeCollectionMembership,
       removeWorkspaceMembership,
+      osDragState,
+      toasts,
+      pushToast,
+      dismissToast,
       openTabs,
       activeTabId,
       secondaryTabId,
@@ -1174,6 +1385,7 @@ export function AppProvider({ children, initialSection = 'overview' }: AppProvid
       addDirectoryByPath,
       announce,
       appInfo,
+      attachExternalFilesToCollection,
       attachFilesToCollection,
       attachFilesToWorkspace,
       bumpLibraryRefresh,
@@ -1186,6 +1398,7 @@ export function AppProvider({ children, initialSection = 'overview' }: AppProvid
       collections,
       commandPaletteMode,
       commandPaletteOpen,
+      dismissToast,
       fileActionModal,
       homeDashboard,
       indexingError,
@@ -1202,9 +1415,11 @@ export function AppProvider({ children, initialSection = 'overview' }: AppProvid
       openFileTab,
       openNoteInLibrary,
       openTabs,
+      osDragState,
       pdfJumpRequest,
       pickAndAddDirectory,
       preferences,
+      pushToast,
       recentClosedTabs,
       refreshIndexing,
       refreshOrganization,
@@ -1229,6 +1444,7 @@ export function AppProvider({ children, initialSection = 'overview' }: AppProvid
       shortcutsOpen,
       showBrowserView,
       splitMode,
+      toasts,
       toggleDirectoryPause,
       toggleFileFavorite,
       toggleInspector,

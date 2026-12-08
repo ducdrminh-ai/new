@@ -2,60 +2,108 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  --bg-canvas: #111214;
-  --bg-sidebar: #151619;
-  --bg-surface: #191b1f;
-  --bg-elevated: #202329;
-  --bg-hover: rgba(255, 255, 255, 0.045);
-  --bg-active: rgba(91, 141, 239, 0.13);
+  --bg-canvas: #0D0E11;
+  --bg-sidebar: #111317;
+  --bg-surface: #13161B;
+  --bg-elevated: #171A20;
+  --bg-hover: #171A20;
+  --bg-active: #1E222B;
 
-  --border-subtle: rgba(255, 255, 255, 0.07);
-  --border-default: rgba(255, 255, 255, 0.11);
-  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
-  --text-primary: #eceef2;
-  --text-secondary: #9ba1ae;
-  --text-muted: #828997;
+  --text-primary: #ECEEF2;
+  --text-secondary: #9CA3B2;
+  --text-muted: #767E8E;
 
-  --accent: #5b8def;
-  --accent-hover: #6e9cf4;
-  --accent-fg: #ffffff;
+  --accent: #60A5FA;
+  --accent-hover: #93C5FD;
+  --accent-fg: #09090B;
 
-  --status-ok: #3fb984;
-  --status-warn: #d99b38;
-  --status-err: #e05d5d;
+  --btn-primary-bg: rgba(59, 130, 246, 0.15);
+  --btn-primary-bg-hover: rgba(59, 130, 246, 0.23);
+  --btn-primary-text: #60A5FA;
+  --btn-primary-border: rgba(59, 130, 246, 0.28);
 
-  --shadow-overlay: 0 20px 52px rgba(0, 0, 0, 0.56);
-  --backdrop-overlay: rgba(8, 9, 12, 0.62);
-  --skeleton-base: rgba(255, 255, 255, 0.055);
-  --skeleton-highlight: rgba(255, 255, 255, 0.1);
+  --status-ok: #34D399;
+  --status-warn: #FBBF24;
+  --status-err: #F87171;
+
+  --ft-pdf-fg: #F87171;
+  --ft-pdf-bg: rgba(248, 113, 113, 0.12);
+  --ft-code-blue-fg: #60A5FA;
+  --ft-code-blue-bg: rgba(96, 165, 250, 0.12);
+  --ft-sheet-fg: #34D399;
+  --ft-sheet-bg: rgba(52, 211, 153, 0.12);
+  --ft-docx-fg: #A78BFA;
+  --ft-docx-bg: rgba(167, 139, 250, 0.12);
+  --ft-script-fg: #FBBF24;
+  --ft-script-bg: rgba(251, 191, 36, 0.12);
+  --ft-md-fg: #38BDF8;
+  --ft-md-bg: rgba(56, 189, 248, 0.12);
+  --ft-img-fg: #2DD4BF;
+  --ft-img-bg: rgba(45, 212, 191, 0.12);
+  --ft-arc-fg: #A1A1AA;
+  --ft-arc-bg: rgba(161, 161, 170, 0.12);
+  --ft-other-fg: #8B93A3;
+  --ft-other-bg: rgba(139, 147, 163, 0.10);
+
+  --shadow-overlay: 0 20px 52px rgba(0, 0, 0, 0.62);
+  --backdrop-overlay: rgba(8, 9, 12, 0.64);
+  --skeleton-base: rgba(255, 255, 255, 0.05);
+  --skeleton-highlight: rgba(255, 255, 255, 0.09);
 }
 
 [data-theme='light'] {
   color-scheme: light;
 
-  --bg-canvas: #fafafb;
-  --bg-sidebar: #f4f5f7;
-  --bg-surface: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-hover: rgba(15, 23, 42, 0.04);
-  --bg-active: rgba(37, 99, 235, 0.09);
+  --bg-canvas: #FAFAFB;
+  --bg-sidebar: #F3F4F6;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F4F5F8;
+  --bg-hover: #EFEFF3;
+  --bg-active: #E5E8EF;
 
   --border-subtle: rgba(15, 23, 42, 0.07);
-  --border-default: rgba(15, 23, 42, 0.12);
-  --border-strong: rgba(15, 23, 42, 0.2);
+  --border-default: rgba(15, 23, 42, 0.11);
+  --border-strong: rgba(15, 23, 42, 0.19);
 
-  --text-primary: #14171f;
-  --text-secondary: #525b6b;
-  --text-muted: #5f6878;
+  --text-primary: #14171F;
+  --text-secondary: #4E5666;
+  --text-muted: #5F6878;
 
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-fg: #ffffff;
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-fg: #FFFFFF;
 
-  --status-ok: #15803d;
-  --status-warn: #b45309;
-  --status-err: #dc2626;
+  --btn-primary-bg: rgba(37, 99, 235, 0.10);
+  --btn-primary-bg-hover: rgba(37, 99, 235, 0.16);
+  --btn-primary-text: #1D4ED8;
+  --btn-primary-border: rgba(37, 99, 235, 0.24);
+
+  --status-ok: #15803D;
+  --status-warn: #B45309;
+  --status-err: #DC2626;
+
+  --ft-pdf-fg: #DC2626;
+  --ft-pdf-bg: rgba(220, 38, 38, 0.10);
+  --ft-code-blue-fg: #2563EB;
+  --ft-code-blue-bg: rgba(37, 99, 235, 0.10);
+  --ft-sheet-fg: #059669;
+  --ft-sheet-bg: rgba(5, 150, 105, 0.10);
+  --ft-docx-fg: #7C3AED;
+  --ft-docx-bg: rgba(124, 58, 237, 0.10);
+  --ft-script-fg: #D97706;
+  --ft-script-bg: rgba(217, 119, 6, 0.11);
+  --ft-md-fg: #0284C7;
+  --ft-md-bg: rgba(2, 132, 199, 0.10);
+  --ft-img-fg: #0D9488;
+  --ft-img-bg: rgba(13, 148, 136, 0.10);
+  --ft-arc-fg: #52525B;
+  --ft-arc-bg: rgba(82, 82, 91, 0.10);
+  --ft-other-fg: #5F6878;
+  --ft-other-bg: rgba(95, 104, 120, 0.10);
 
   --shadow-overlay: 0 18px 44px rgba(15, 23, 42, 0.14);
   --backdrop-overlay: rgba(15, 23, 42, 0.28);
@@ -64,7 +112,7 @@
 }
 
 :root {
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Ubuntu, sans-serif;
+  --font-sans: 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Ubuntu, sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --ease-ui: 150ms cubic-bezier(0.2, 0, 0, 1);
 }

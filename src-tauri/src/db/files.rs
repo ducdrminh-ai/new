@@ -291,6 +291,78 @@ fn upsert_fts_entry(
     Ok(())
 }
 
+pub fn upsert_file_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    item: &FileUpsert,
+) -> Result<String, AppError> {
+    let size_i64 = i64::try_from(item.size_bytes).unwrap_or(i64::MAX);
+    let dev_i64 = item.fs_dev.map(|v| v as i64);
+    let ino_i64 = item.fs_ino.map(|v| v as i64);
+    let dir_id_opt = if item.directory_id.is_empty() {
+        None
+    } else {
+        Some(item.directory_id.as_str())
+    };
+
+    let existing_id: Option<String> = tx
+        .query_row(
+            "SELECT id FROM files WHERE path = ?1",
+            params![item.path],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    let resolved_id = existing_id.unwrap_or_else(|| item.id.clone());
+
+    tx.execute(
+        "INSERT INTO files (
+            id, directory_id, path, parent_dir, name, stem, extension,
+            category, mime_type, size_bytes, created_at, modified_at,
+            last_indexed_at, content_hash, fs_dev, fs_ino, status, text_indexed_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+        ON CONFLICT(path) DO UPDATE SET
+            directory_id = COALESCE(excluded.directory_id, files.directory_id),
+            parent_dir = excluded.parent_dir,
+            name = excluded.name,
+            stem = excluded.stem,
+            extension = excluded.extension,
+            category = excluded.category,
+            mime_type = excluded.mime_type,
+            size_bytes = excluded.size_bytes,
+            created_at = COALESCE(files.created_at, excluded.created_at),
+            modified_at = excluded.modified_at,
+            last_indexed_at = excluded.last_indexed_at,
+            content_hash = COALESCE(excluded.content_hash, files.content_hash),
+            fs_dev = excluded.fs_dev,
+            fs_ino = excluded.fs_ino,
+            status = excluded.status,
+            text_indexed_at = COALESCE(excluded.text_indexed_at, files.text_indexed_at)",
+        params![
+            resolved_id,
+            dir_id_opt,
+            item.path,
+            item.parent_dir,
+            item.name,
+            item.stem,
+            item.extension,
+            item.category.as_str(),
+            item.mime_type,
+            size_i64,
+            item.created_at,
+            item.modified_at,
+            item.last_indexed_at,
+            item.content_hash,
+            dev_i64,
+            ino_i64,
+            item.status.as_str(),
+            item.text_indexed_at,
+        ],
+    )?;
+
+    upsert_fts_entry(tx, &resolved_id, item)?;
+    Ok(resolved_id)
+}
+
 pub fn upsert_file_batch(conn: &mut Connection, items: &[FileUpsert]) -> Result<(), AppError> {
     if items.is_empty() {
         return Ok(());
@@ -299,66 +371,7 @@ pub fn upsert_file_batch(conn: &mut Connection, items: &[FileUpsert]) -> Result<
     let tx = conn.transaction()?;
 
     for item in items {
-        let size_i64 = i64::try_from(item.size_bytes).unwrap_or(i64::MAX);
-        let dev_i64 = item.fs_dev.map(|v| v as i64);
-        let ino_i64 = item.fs_ino.map(|v| v as i64);
-
-        let existing_id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM files WHERE path = ?1",
-                params![item.path],
-                |row| row.get(0),
-            )
-            .optional()?;
-
-        let resolved_id = existing_id.unwrap_or_else(|| item.id.clone());
-
-        tx.execute(
-            "INSERT INTO files (
-                id, directory_id, path, parent_dir, name, stem, extension,
-                category, mime_type, size_bytes, created_at, modified_at,
-                last_indexed_at, content_hash, fs_dev, fs_ino, status, text_indexed_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
-            ON CONFLICT(path) DO UPDATE SET
-                directory_id = excluded.directory_id,
-                parent_dir = excluded.parent_dir,
-                name = excluded.name,
-                stem = excluded.stem,
-                extension = excluded.extension,
-                category = excluded.category,
-                mime_type = excluded.mime_type,
-                size_bytes = excluded.size_bytes,
-                created_at = COALESCE(files.created_at, excluded.created_at),
-                modified_at = excluded.modified_at,
-                last_indexed_at = excluded.last_indexed_at,
-                content_hash = COALESCE(excluded.content_hash, files.content_hash),
-                fs_dev = excluded.fs_dev,
-                fs_ino = excluded.fs_ino,
-                status = excluded.status,
-                text_indexed_at = COALESCE(excluded.text_indexed_at, files.text_indexed_at)",
-            params![
-                resolved_id,
-                item.directory_id,
-                item.path,
-                item.parent_dir,
-                item.name,
-                item.stem,
-                item.extension,
-                item.category.as_str(),
-                item.mime_type,
-                size_i64,
-                item.created_at,
-                item.modified_at,
-                item.last_indexed_at,
-                item.content_hash,
-                dev_i64,
-                ino_i64,
-                item.status.as_str(),
-                item.text_indexed_at,
-            ],
-        )?;
-
-        upsert_fts_entry(&tx, &resolved_id, item)?;
+        upsert_file_in_tx(&tx, item)?;
     }
 
     tx.commit()?;
